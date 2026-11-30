@@ -33,5 +33,6 @@
    - Typing integration: Count keypress timestamps in a rolling deque; NEVER record, log, or transmit keystrokes, window titles, or content.
 4. **Data Persistence:**
    - Atomic JSON writes to `%APPDATA%\CubePet\settings.json`. Never write user data into Program Files or repo root.
-5. **Execution Order:**
+5. **Execution Order & Version Control:**
    - Work phase-by-phase and task-by-task as directed by the user. Do not jump ahead or remove planned features.
+   - Automatically commit and push all code changes to GitHub repository (`Tanmay4294/digital-pet`, branch `main`) after completing each task/verification.
