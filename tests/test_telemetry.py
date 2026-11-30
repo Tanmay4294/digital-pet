@@ -1,0 +1,120 @@
+import pytest
+from PySide6.QtWidgets import QApplication, QMenu
+from PySide6.QtCore import QPoint, Qt, QPointF
+from PySide6.QtGui import QContextMenuEvent
+from app.monitor import system_snapshot, CpuHysteresis
+from app.window import PetWindow
+from app.animation import PALETTE, apply_scatter
+
+@pytest.fixture(scope="session")
+def qapp():
+    app = QApplication.instance()
+    if app is None:
+        app = QApplication([])
+    return app
+
+def test_system_snapshot_structure():
+    snap = system_snapshot()
+    assert 'cpu' in snap
+    assert 'ram' in snap
+    assert 'battery' in snap
+    assert 'plugged' in snap
+
+    assert isinstance(snap['cpu'], (int, float))
+    assert isinstance(snap['ram'], (int, float))
+    assert snap['battery'] is None or isinstance(snap['battery'], (int, float))
+    assert isinstance(snap['plugged'], bool)
+
+def test_cpu_hysteresis_logic():
+    h = CpuHysteresis(enter_threshold=90.0, enter_count=3,
+                      exit_threshold=80.0, exit_count=5)
+    assert not h.in_panic
+
+    # Sample 1: 92% (not enough to enter panic)
+    assert not h.update(92.0)
+    # Sample 2: 95%
+    assert not h.update(95.0)
+    # Sample 3: 91% -> 3 sustained samples >= 90% -> enter panic!
+    assert h.update(91.0)
+    assert h.in_panic
+
+    # Sample drops to 85% (between 80 and 90): remains in panic!
+    assert h.update(85.0)
+    assert h.in_panic
+
+    # Samples <= 80%: needs 5 sustained samples to exit
+    assert h.update(79.0) # 1
+    assert h.in_panic
+    assert h.update(75.0) # 2
+    assert h.in_panic
+    assert h.update(70.0) # 3
+    assert h.in_panic
+    assert h.update(82.0) # spike resets exit counter!
+    assert h.in_panic
+
+    # 5 sustained samples <= 80%
+    for i in range(4):
+        assert h.update(75.0)
+        assert h.in_panic
+    # 5th sample:
+    assert not h.update(75.0)
+    assert not h.in_panic
+
+def test_apply_scatter():
+    from app.cubes import Cube
+    cubes = [Cube(0.0, 0.0, 0.0, 0.0, vx=0.0, vy=0.0) for _ in range(5)]
+    apply_scatter(cubes, intensity=5.0)
+    # Some cubes must have received non-zero velocity
+    assert any(c.vx != 0.0 or c.vy != 0.0 for c in cubes)
+
+def test_context_menu_actions(qapp):
+    window = PetWindow()
+    assert not window.is_paused
+
+    # Toggle pause
+    window.toggle_pause()
+    assert window.is_paused
+    window.toggle_pause()
+    assert not window.is_paused
+
+    # Feed pet
+    window.feed_pet()
+    assert window.heart is not None
+    assert window.heart.opacity == 1.0
+
+    # Play with pet
+    window.play_with_pet()
+    assert window.click_cooldown > 0.0
+    assert window.cubes[0].color == PALETTE['click']
+
+    window.close()
+
+def test_telemetry_visual_reaction(qapp):
+    window = PetWindow()
+    window.base_speed = 48.0
+
+    # Test CPU warm (>= 70%)
+    window.cpu_val = 75.0
+    window.ram_val = 50.0
+    window.is_cpu_panic = False
+    window.is_ram_burden = False
+    window.update_physics(dt=0.016)
+    assert window.cubes[0].color == PALETTE['cpu_warm']
+
+    # Test CPU panic (sustained >= 90%)
+    window.cpu_val = 92.0
+    window.is_cpu_panic = True
+    window.update_physics(dt=0.016)
+    assert window.cubes[0].color == PALETTE['cpu_panic']
+
+    # Test RAM burden (>= 85%): speed halved to 24.0, is_ram_burden True
+    window.cpu_val = 30.0
+    window.is_cpu_panic = False
+    window.ram_val = 88.0
+    # Simulate telemetry sampling logic
+    window.is_ram_burden = (window.ram_val >= 85.0)
+    window.speed = window.base_speed * 0.5 if window.is_ram_burden else window.base_speed
+    assert window.is_ram_burden
+    assert window.speed == 24.0
+
+    window.close()

@@ -45,7 +45,7 @@ def resolve(s: Dict[str, Any]) -> State:
     plugged = s.get('plugged', False)
     if battery is not None and battery < 5 and not plugged:
         return State.CRITICAL_BATTERY
-    if s.get('cpu', 0.0) >= 90:
+    if s.get('cpu_panic') or s.get('cpu', 0.0) >= 90:
         return State.CPU_PANIC
     if plugged:
         return State.CHARGING

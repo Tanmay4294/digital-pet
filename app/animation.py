@@ -76,6 +76,15 @@ def apply_jump(cubes: List, impulse_y: float = -90.0):
     for c in cubes:
         c.vy += impulse_y
 
+def apply_scatter(cubes: List, intensity: float = 6.0):
+    """
+    Applies random scatter displacement/velocity for CPU panic at 100%.
+    """
+    import random
+    for c in cubes:
+        c.vx += (random.random() * 2 - 1) * intensity * 20.0
+        c.vy += (random.random() * 2 - 1) * intensity * 20.0
+
 def set_cubes_color(cubes: List, color: str):
     """
     Sets the color of all cubes.

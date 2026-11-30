@@ -2,7 +2,7 @@ import math
 import time
 from typing import Optional, List
 
-from PySide6.QtWidgets import QWidget, QApplication
+from PySide6.QtWidgets import QWidget, QApplication, QMenu
 from PySide6.QtCore import Qt, QPoint, QTimer
 from PySide6.QtGui import QPainter, QColor
 
@@ -12,12 +12,13 @@ from app.animation import (
     spring,
     apply_squash,
     apply_jump,
+    apply_scatter,
     set_cubes_color,
     ZParticle,
     Z_SHAPE,
 )
 from app.states import State, resolve, default_state_context
-from app.monitor import idle_seconds
+from app.monitor import idle_seconds, system_snapshot, CpuHysteresis
 
 # Mini 5x5 pixel heart shape for click reaction
 HEART_SHAPE = [
@@ -68,13 +69,23 @@ class PetWindow(QWidget):
 
         # Walk parameters
         self.direction = 1       # +1 for right, -1 for left
-        self.speed = 48.0        # pixels per second
+        self.base_speed = 48.0   # normal walking speed
+        self.speed = 48.0        # active pixels per second (slows on RAM burden)
         self.walk_phase = 0.0
+        self.is_paused = False
 
         # Sleep & loaf animation parameters
         self.sleep_phase = 0.0
         self.z_spawn_timer = 0.0
         self.z_particles: List[ZParticle] = []
+
+        # System telemetry & hysteresis
+        self.cpu_val = 0.0
+        self.ram_val = 0.0
+        self.cpu_hysteresis = CpuHysteresis(enter_threshold=90.0, enter_count=3,
+                                           exit_threshold=80.0, exit_count=5)
+        self.is_cpu_panic = False
+        self.is_ram_burden = False
 
         # Drag & Click state
         self.drag_origin: Optional[QPoint] = None
@@ -95,7 +106,32 @@ class PetWindow(QWidget):
         self.timer.timeout.connect(self.tick)
         self.timer.start(16)
 
+        # Slower telemetry polling timer (1 second) to keep GUI thread responsive
+        self.telemetry_timer = QTimer(self)
+        self.telemetry_timer.timeout.connect(self.sample_telemetry)
+        self.telemetry_timer.start(1000)
+
+    def sample_telemetry(self):
+        """Samples CPU, RAM, battery metrics without blocking GUI thread."""
+        snap = system_snapshot()
+        self.cpu_val = snap['cpu']
+        self.ram_val = snap['ram']
+
+        # Update hysteresis for CPU panic
+        self.is_cpu_panic = self.cpu_hysteresis.update(self.cpu_val)
+        self.is_ram_burden = (self.ram_val >= 85.0)
+
+        # Speed adjustment: slow gait under high RAM load
+        self.speed = self.base_speed * 0.5 if self.is_ram_burden else self.base_speed
+
+        # Update state context
+        self.state_context.update(snap)
+        self.state_context['cpu_panic'] = self.is_cpu_panic
+
     def advance_walk(self, dt: float):
+        if self.is_paused:
+            return
+
         screen = self.screen()
         if not screen:
             return
@@ -110,7 +146,7 @@ class PetWindow(QWidget):
             self.move(next_x, self.y())
 
         # Phase-offset wave for walking animation
-        self.walk_phase += dt * 9.0
+        self.walk_phase += dt * (9.0 if not self.is_ram_burden else 5.0)
         for index, c in enumerate(self.cubes):
             target_y = c.home_y + 3.0 * math.sin(self.walk_phase - index * 0.25)
             spring(c, c.home_x, target_y, dt)
@@ -138,14 +174,27 @@ class PetWindow(QWidget):
         # Update click cooldown and reset color if needed
         if self.click_cooldown > 0:
             self.click_cooldown = max(0.0, self.click_cooldown - dt)
-            if self.click_cooldown == 0.0 and not self.is_dragging:
-                color = PALETTE['sleep'] if self.state == State.SLEEP else PALETTE['walk']
-                set_cubes_color(self.cubes, color)
 
         # Update heart particle
         if self.heart:
             if not self.heart.update(dt):
                 self.heart = None
+
+        # Determine visual color based on state, click, and telemetry
+        if not self.is_dragging and self.click_cooldown <= 0:
+            if self.state == State.SLEEP:
+                set_cubes_color(self.cubes, PALETTE['sleep'])
+            elif self.is_cpu_panic or self.state == State.CPU_PANIC:
+                set_cubes_color(self.cubes, PALETTE['cpu_panic'])
+                if self.cpu_val >= 99.0:
+                    apply_scatter(self.cubes, intensity=3.0)
+            elif self.cpu_val >= 70.0:
+                set_cubes_color(self.cubes, PALETTE['cpu_warm'])
+            elif self.is_ram_burden:
+                # Normal walk color base, top cubes will render as orange burden
+                set_cubes_color(self.cubes, PALETTE['walk'])
+            else:
+                set_cubes_color(self.cubes, PALETTE['walk'])
 
         # State-dependent physics update
         if self.is_dragging:
@@ -153,7 +202,7 @@ class PetWindow(QWidget):
                 spring(c, c.home_x, c.home_y, dt, k=90.0, damping=12.0)
         elif self.state == State.SLEEP:
             self.advance_sleep(dt)
-        elif self.state == State.WALK:
+        elif self.state in (State.WALK, State.CPU_PANIC) and not self.is_paused:
             self.advance_walk(dt)
         else:
             # Idle spring settling to home coordinates
@@ -169,6 +218,7 @@ class PetWindow(QWidget):
         if not self.is_dragging:
             current_idle = idle_seconds()
             self.state_context['idle_seconds'] = current_idle
+            self.state_context['walking'] = not self.is_paused
             new_state = resolve(self.state_context)
             if new_state != self.state:
                 self.transition_state(self.state, new_state)
@@ -251,6 +301,41 @@ class PetWindow(QWidget):
         # Spawn heart above creature center
         self.heart = HeartParticle(x=80.0, y=10.0)
 
+    # --- Task 2.4 Context Menu and Action Handlers ---
+    def contextMenuEvent(self, event):
+        menu = QMenu(self)
+        menu.addAction('Feed', self.feed_pet)
+        menu.addAction('Play', self.play_with_pet)
+        menu.addAction('Start Pomodoro', self.start_focus)
+        menu.addAction('Settings', self.open_settings)
+        menu.addSeparator()
+        pause_label = 'Resume' if self.is_paused else 'Pause'
+        menu.addAction(pause_label, self.toggle_pause)
+        menu.addSeparator()
+        menu.addAction('Quit', QApplication.quit)
+        menu.exec(event.globalPos())
+
+    def feed_pet(self):
+        """Feed action handler (wired to feeding bounce/reaction)."""
+        apply_jump(self.cubes, impulse_y=-60.0)
+        self.heart = HeartParticle(x=80.0, y=10.0)
+
+    def play_with_pet(self):
+        """Play action handler (wired to jump and heart reaction)."""
+        self.on_pet_clicked()
+
+    def start_focus(self):
+        """Pomodoro focus session trigger (stub for Phase 4)."""
+        pass
+
+    def open_settings(self):
+        """Settings dialog trigger (stub for Phase 4)."""
+        pass
+
+    def toggle_pause(self):
+        """Pauses or resumes pet autonomous movement."""
+        self.is_paused = not self.is_paused
+
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
@@ -285,11 +370,18 @@ class PetWindow(QWidget):
         cube_size = 8
         offset_x = 20
         offset_y = 20
-        for cube in self.cubes:
-            color = QColor(cube.color)
+        ram_burden_color = QColor(PALETTE['ram'])
+
+        for c in self.cubes:
+            # RAM burden: top cubes rendered with orange burden color
+            if self.is_ram_burden and c.home_y <= 9.0:
+                color = ram_burden_color
+            else:
+                color = QColor(c.color)
+
             painter.fillRect(
-                int(cube.x) + offset_x,
-                int(cube.y) + offset_y,
+                int(c.x) + offset_x,
+                int(c.y) + offset_y,
                 cube_size,
                 cube_size,
                 color
