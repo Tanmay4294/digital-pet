@@ -13,7 +13,11 @@ from app.animation import (
     apply_squash,
     apply_jump,
     set_cubes_color,
+    ZParticle,
+    Z_SHAPE,
 )
+from app.states import State, resolve, default_state_context
+from app.monitor import idle_seconds
 
 # Mini 5x5 pixel heart shape for click reaction
 HEART_SHAPE = [
@@ -58,11 +62,19 @@ class PetWindow(QWidget):
         # Data-driven cube particles
         self.cubes = cubes if cubes is not None else make_cubes()
 
+        # State management
+        self.state_context = default_state_context()
+        self.state = State.WALK
+
         # Walk parameters
         self.direction = 1       # +1 for right, -1 for left
         self.speed = 48.0        # pixels per second
         self.walk_phase = 0.0
-        self.is_walking = True
+
+        # Sleep & loaf animation parameters
+        self.sleep_phase = 0.0
+        self.z_spawn_timer = 0.0
+        self.z_particles: List[ZParticle] = []
 
         # Drag & Click state
         self.drag_origin: Optional[QPoint] = None
@@ -92,7 +104,6 @@ class PetWindow(QWidget):
         next_x = self.x() + round(self.direction * self.speed * dt)
         if next_x < area.left() or next_x + self.width() > area.right():
             self.direction *= -1
-            # Clamp inside boundaries
             clamped_x = max(area.left(), min(next_x, area.right() - self.width()))
             self.move(clamped_x, self.y())
         else:
@@ -104,26 +115,48 @@ class PetWindow(QWidget):
             target_y = c.home_y + 3.0 * math.sin(self.walk_phase - index * 0.25)
             spring(c, c.home_x, target_y, dt)
 
+    def advance_sleep(self, dt: float):
+        """White loaf posture with gentle breathing and floating Z cubes."""
+        self.sleep_phase += dt * 2.5
+        set_cubes_color(self.cubes, PALETTE['sleep'])
+
+        # Loaf posture: compact downward with breathing oscillation
+        for c in self.cubes:
+            target_y = c.home_y + 4.0 + 1.5 * math.sin(self.sleep_phase)
+            spring(c, c.home_x, target_y, dt, k=60.0, damping=10.0)
+
+        # Spawn Z particles periodically
+        self.z_spawn_timer += dt
+        if self.z_spawn_timer >= 0.8:
+            self.z_spawn_timer = 0.0
+            self.z_particles.append(ZParticle(x=95.0, y=30.0))
+
+        # Update active Z particles
+        self.z_particles = [z for z in self.z_particles if z.update(dt)]
+
     def update_physics(self, dt: float):
         # Update click cooldown and reset color if needed
         if self.click_cooldown > 0:
             self.click_cooldown = max(0.0, self.click_cooldown - dt)
             if self.click_cooldown == 0.0 and not self.is_dragging:
-                set_cubes_color(self.cubes, PALETTE['walk'])
+                color = PALETTE['sleep'] if self.state == State.SLEEP else PALETTE['walk']
+                set_cubes_color(self.cubes, color)
 
         # Update heart particle
         if self.heart:
             if not self.heart.update(dt):
                 self.heart = None
 
-        # If dragging, spring towards home coordinates with slight trailing inertia
+        # State-dependent physics update
         if self.is_dragging:
             for c in self.cubes:
                 spring(c, c.home_x, c.home_y, dt, k=90.0, damping=12.0)
-        elif self.is_walking:
+        elif self.state == State.SLEEP:
+            self.advance_sleep(dt)
+        elif self.state == State.WALK:
             self.advance_walk(dt)
         else:
-            # Idle spring settling
+            # Idle spring settling to home coordinates
             for c in self.cubes:
                 spring(c, c.home_x, c.home_y, dt)
 
@@ -132,8 +165,37 @@ class PetWindow(QWidget):
         dt = min(max(now - self.last_tick_time, 0.001), 0.04)
         self.last_tick_time = now
 
+        # Update idle monitor and evaluate central state machine
+        if not self.is_dragging:
+            current_idle = idle_seconds()
+            self.state_context['idle_seconds'] = current_idle
+            new_state = resolve(self.state_context)
+            if new_state != self.state:
+                self.transition_state(self.state, new_state)
+                self.state = new_state
+
         self.update_physics(dt)
         self.update()
+
+    def transition_state(self, old_state: State, new_state: State):
+        """Handles transitions between states."""
+        # Fullscreen hide / show handling
+        if new_state == State.HIDDEN:
+            self.hide()
+        elif old_state == State.HIDDEN:
+            self.show()
+
+        # Entering Sleep: clear old particles, start loaf
+        if new_state == State.SLEEP:
+            self.sleep_phase = 0.0
+            self.z_spawn_timer = 0.0
+            self.z_particles.clear()
+            set_cubes_color(self.cubes, PALETTE['sleep'])
+
+        # Waking from Sleep: clear Z particles, restore walk color
+        if old_state == State.SLEEP and new_state != State.SLEEP:
+            self.z_particles.clear()
+            set_cubes_color(self.cubes, PALETTE['walk'])
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
@@ -167,7 +229,8 @@ class PetWindow(QWidget):
             if self.is_dragging:
                 # Drag end: trigger landing squash bounce
                 self.is_dragging = False
-                set_cubes_color(self.cubes, PALETTE['walk'])
+                color = PALETTE['sleep'] if self.state == State.SLEEP else PALETTE['walk']
+                set_cubes_color(self.cubes, color)
                 for c in self.cubes:
                     c.vx = 0.0
                     c.vy = 80.0  # Landing squash impulse downwards, springing back
@@ -203,6 +266,20 @@ class PetWindow(QWidget):
                         px = int(self.heart.x + hx * cell_size)
                         py = int(self.heart.y + hy * cell_size)
                         painter.fillRect(px, py, cell_size, cell_size, heart_color)
+
+        # Draw floating sleep Z particles if asleep
+        if self.state == State.SLEEP:
+            z_color = QColor(PALETTE['sleep'])
+            for z in self.z_particles:
+                if z.opacity > 0:
+                    z_color.setAlphaF(z.opacity)
+                    z_cell = 3
+                    for zy, zrow in enumerate(Z_SHAPE):
+                        for zx, zch in enumerate(zrow):
+                            if zch == '#':
+                                px = int(z.x + zx * z_cell)
+                                py = int(z.y + zy * z_cell)
+                                painter.fillRect(px, py, z_cell, z_cell, z_color)
 
         # Draw each particle cube
         cube_size = 8

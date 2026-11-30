@@ -39,6 +39,29 @@ def spring(cube, target_x: float, target_y: float, dt: float, k: float = 75.0, d
     cube.x += cube.vx * dt
     cube.y += cube.vy * dt
 
+# Mini 4x4 pixel Z shape for sleep Zzz particles
+Z_SHAPE = [
+    "####",
+    "  # ",
+    " #  ",
+    "####",
+]
+
+class ZParticle:
+    def __init__(self, x: float, y: float):
+        self.x = x
+        self.y = y
+        self.opacity = 1.0
+        self.lifetime = 1.6  # seconds
+        self.age = 0.0
+
+    def update(self, dt: float) -> bool:
+        self.age += dt
+        self.y -= 18.0 * dt  # float slowly upward
+        self.x += 10.0 * dt  # drift right
+        self.opacity = max(0.0, 1.0 - (self.age / self.lifetime))
+        return self.age < self.lifetime
+
 def apply_squash(cubes: List, impulse_y: float = 60.0):
     """
     Applies vertical squash/bounce impulse to all cubes, which springs back to home positions.

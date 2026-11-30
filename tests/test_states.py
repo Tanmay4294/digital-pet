@@ -1,0 +1,118 @@
+import pytest
+from app.states import State, resolve, default_state_context
+
+def test_default_state():
+    ctx = default_state_context()
+    assert resolve(ctx) == State.WALK
+    ctx['walking'] = False
+    assert resolve(ctx) == State.IDLE
+
+def test_priority_fullscreen_overrides_everything():
+    ctx = default_state_context()
+    ctx.update({
+        'fullscreen': True,
+        'dnd': True,
+        'battery': 2,
+        'plugged': False,
+        'cpu': 99.0,
+        'online': False,
+        'reminder': 'water',
+        'music': True,
+        'typing_rate': 10.0,
+        'idle_seconds': 500,
+    })
+    assert resolve(ctx) == State.HIDDEN
+
+def test_priority_dnd_overrides_battery_and_panics():
+    ctx = default_state_context()
+    ctx.update({
+        'fullscreen': False,
+        'dnd': True,
+        'battery': 3,
+        'plugged': False,
+        'cpu': 95.0,
+        'reminder': 'break',
+    })
+    assert resolve(ctx) == State.DND
+
+def test_priority_critical_battery():
+    ctx = default_state_context()
+    ctx.update({
+        'battery': 4,
+        'plugged': False,
+        'cpu': 95.0,
+        'online': False,
+    })
+    assert resolve(ctx) == State.CRITICAL_BATTERY
+
+    # If plugged, not critical battery
+    ctx['plugged'] = True
+    assert resolve(ctx) != State.CRITICAL_BATTERY
+
+def test_priority_cpu_panic():
+    ctx = default_state_context()
+    ctx.update({
+        'cpu': 90.0,
+        'plugged': True,
+        'online': False,
+    })
+    assert resolve(ctx) == State.CPU_PANIC
+
+    ctx['cpu'] = 89.9
+    assert resolve(ctx) == State.CHARGING
+
+def test_priority_charging_over_offline():
+    ctx = default_state_context()
+    ctx.update({
+        'plugged': True,
+        'online': False,
+        'reminder': 'water',
+    })
+    assert resolve(ctx) == State.CHARGING
+
+def test_priority_offline_over_reminders():
+    ctx = default_state_context()
+    ctx.update({
+        'plugged': False,
+        'online': False,
+        'reminder': 'water',
+        'music': True,
+    })
+    assert resolve(ctx) == State.OFFLINE
+
+def test_priority_reminder_over_music():
+    ctx = default_state_context()
+    ctx.update({
+        'reminder': 'break',
+        'music': True,
+        'typing_rate': 12.0,
+    })
+    assert resolve(ctx) == State.REMINDER
+
+def test_priority_music_over_typing():
+    ctx = default_state_context()
+    ctx.update({
+        'music': True,
+        'typing_rate': 8.0,
+        'idle_seconds': 400,
+    })
+    assert resolve(ctx) == State.MUSIC
+
+def test_priority_typing_over_sleep():
+    ctx = default_state_context()
+    ctx.update({
+        'typing_rate': 4.0,
+        'idle_seconds': 400,
+    })
+    assert resolve(ctx) == State.TYPING
+
+def test_priority_sleep_over_walk():
+    ctx = default_state_context()
+    ctx.update({
+        'idle_seconds': 300,
+        'walking': True,
+    })
+    assert resolve(ctx) == State.SLEEP
+
+    ctx['idle_seconds'] = 299
+    assert resolve(ctx) == State.WALK
