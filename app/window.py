@@ -52,6 +52,7 @@ class PetWindow(QWidget):
             Qt.Tool
         )
         self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setWindowTitle("Digital Cube Pet")
         self.resize(180, 160)
 
         # Position above taskbar
@@ -194,6 +195,12 @@ class PetWindow(QWidget):
                     apply_scatter(self.cubes, intensity=3.0)
             elif self.cpu_val >= 70.0:
                 set_cubes_color(self.cubes, PALETTE['cpu_warm'])
+            elif self.state == State.CHARGING:
+                set_cubes_color(self.cubes, PALETTE['charging'])
+            elif self.state == State.CRITICAL_BATTERY:
+                set_cubes_color(self.cubes, PALETTE['low_battery'])
+            elif self.state == State.OFFLINE:
+                set_cubes_color(self.cubes, PALETTE['offline'])
             elif self.is_ram_burden:
                 # Normal walk color base, top cubes will render as orange burden
                 set_cubes_color(self.cubes, PALETTE['walk'])
@@ -206,7 +213,7 @@ class PetWindow(QWidget):
                 spring(c, c.home_x, c.home_y, dt, k=90.0, damping=12.0)
         elif self.state == State.SLEEP:
             self.advance_sleep(dt)
-        elif self.state in (State.WALK, State.CPU_PANIC) and not self.is_paused:
+        elif self.state != State.HIDDEN and not self.is_paused:
             self.advance_walk(dt)
         else:
             # Idle spring settling to home coordinates
