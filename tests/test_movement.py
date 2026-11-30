@@ -1,0 +1,127 @@
+import pytest
+from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import Qt, QPoint, QPointF
+from PySide6.QtGui import QMouseEvent
+from app.window import PetWindow, HeartParticle
+from app.animation import PALETTE
+
+@pytest.fixture(scope="session")
+def qapp():
+    app = QApplication.instance()
+    if app is None:
+        app = QApplication([])
+    return app
+
+def test_advance_walk_movement(qapp):
+    window = PetWindow()
+    initial_x = window.x()
+    window.advance_walk(dt=0.1)
+    # Window should have moved horizontally according to direction * speed * dt
+    assert window.x() != initial_x
+    assert window.walk_phase > 0.0
+    window.close()
+
+def test_boundary_reversal(qapp):
+    window = PetWindow()
+    screen = window.screen()
+    if screen:
+        area = screen.availableGeometry()
+        # Position window at right boundary
+        window.move(area.right() - window.width() + 2, window.y())
+        window.direction = 1
+        window.advance_walk(dt=0.1)
+        # Should have reversed direction to -1
+        assert window.direction == -1
+    window.close()
+
+def test_click_distinct_from_drag(qapp):
+    window = PetWindow()
+    
+    # 1. Simulate a simple Click (movement < threshold)
+    press_event = QMouseEvent(
+        QMouseEvent.Type.MouseButtonPress,
+        QPointF(10, 10),
+        QPointF(100, 100),
+        Qt.LeftButton,
+        Qt.LeftButton,
+        Qt.NoModifier
+    )
+    window.mousePressEvent(press_event)
+    assert window.drag_origin is not None
+    assert not window.is_dragging
+
+    # Release without moving past threshold
+    release_event = QMouseEvent(
+        QMouseEvent.Type.MouseButtonRelease,
+        QPointF(11, 10),
+        QPointF(101, 100),
+        Qt.LeftButton,
+        Qt.LeftButton,
+        Qt.NoModifier
+    )
+    window.mouseReleaseEvent(release_event)
+    
+    # Click reaction triggered: pink color, heart particle, jump impulse
+    assert window.cubes[0].color == PALETTE['click']
+    assert window.heart is not None
+    assert window.heart.opacity == 1.0
+    assert window.click_cooldown > 0.0
+    
+    window.close()
+
+def test_drag_and_landing_squash(qapp):
+    window = PetWindow()
+    
+    # Press
+    press_event = QMouseEvent(
+        QMouseEvent.Type.MouseButtonPress,
+        QPointF(10, 10),
+        QPointF(100, 100),
+        Qt.LeftButton,
+        Qt.LeftButton,
+        Qt.NoModifier
+    )
+    window.mousePressEvent(press_event)
+    
+    # Move beyond drag_threshold (e.g. 50px delta)
+    move_event = QMouseEvent(
+        QMouseEvent.Type.MouseMove,
+        QPointF(60, 60),
+        QPointF(150, 150),
+        Qt.LeftButton,
+        Qt.LeftButton,
+        Qt.NoModifier
+    )
+    window.mouseMoveEvent(move_event)
+    
+    assert window.is_dragging
+    assert window.cubes[0].color == PALETTE['drag']
+    
+    # Release after drag: triggers landing squash bounce, resets color to walk
+    release_event = QMouseEvent(
+        QMouseEvent.Type.MouseButtonRelease,
+        QPointF(60, 60),
+        QPointF(150, 150),
+        Qt.LeftButton,
+        Qt.LeftButton,
+        Qt.NoModifier
+    )
+    window.mouseReleaseEvent(release_event)
+    
+    assert not window.is_dragging
+    assert window.cubes[0].color == PALETTE['walk']
+    # Cube vertical velocity should reflect landing squash (positive downwards impulse)
+    assert window.cubes[0].vy > 0
+    
+    window.close()
+
+def test_heart_particle_lifecycle():
+    h = HeartParticle(100, 100)
+    assert h.opacity == 1.0
+    alive = h.update(0.4)
+    assert alive
+    assert h.opacity < 1.0
+    assert h.y < 100.0  # floated upwards
+    
+    alive = h.update(0.5)
+    assert not alive  # lifetime expired

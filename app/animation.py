@@ -1,0 +1,61 @@
+from math import exp, sin
+from typing import List, Optional
+
+# Phase 7 Palette centralized reference
+PALETTE = {
+    'idle': '#20d6c7',
+    'walk': '#20d6c7',
+    'drag': '#8ff9e9',
+    'sleep': '#f5fbff',
+    'click': '#ff8acb',
+    'cpu_warm': '#ffb347',
+    'cpu_panic': '#ff304f',
+    'ram': '#f28a34',
+    'low_battery': '#ef3340',
+    'charging': '#39e879',
+    'offline': '#728ca6',
+    'download': '#16e0ff',
+    'usb': '#ae76ff',
+    'break': '#f3a05d',
+    'water': '#369cf5',
+    'eyes': '#f5f5ff',
+    'focus': '#2558b9',
+    'night': '#5864a8',
+    'deadline': '#ff7043',
+    'level_up': '#ffd05a'
+}
+
+def spring(cube, target_x: float, target_y: float, dt: float, k: float = 75.0, damping: float = 14.0):
+    """
+    Update a cube particle's position towards (target_x, target_y) using damped spring physics.
+    Clamps dt to 0.04 to prevent instability on frame drops.
+    """
+    dt = min(dt, 0.04)
+    cube.vx += (target_x - cube.x) * k * dt
+    cube.vy += (target_y - cube.y) * k * dt
+    decay = exp(-damping * dt)
+    cube.vx *= decay
+    cube.vy *= decay
+    cube.x += cube.vx * dt
+    cube.y += cube.vy * dt
+
+def apply_squash(cubes: List, impulse_y: float = 60.0):
+    """
+    Applies vertical squash/bounce impulse to all cubes, which springs back to home positions.
+    """
+    for c in cubes:
+        c.vy += impulse_y
+
+def apply_jump(cubes: List, impulse_y: float = -90.0):
+    """
+    Applies upward jump impulse to all cubes.
+    """
+    for c in cubes:
+        c.vy += impulse_y
+
+def set_cubes_color(cubes: List, color: str):
+    """
+    Sets the color of all cubes.
+    """
+    for c in cubes:
+        c.color = color

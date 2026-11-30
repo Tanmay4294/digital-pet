@@ -1,0 +1,37 @@
+import pytest
+from app.cubes import Cube
+from app.animation import spring, apply_squash, apply_jump, set_cubes_color, PALETTE
+
+def test_spring_convergence():
+    c = Cube(home_x=0.0, home_y=0.0, x=0.0, y=0.0)
+    target_x, target_y = 50.0, 50.0
+    
+    # Simulate multiple small timesteps
+    dt = 0.016
+    for _ in range(60):
+        spring(c, target_x, target_y, dt)
+        
+    # After ~1 second, cube should be close to target
+    assert abs(c.x - target_x) < 2.0
+    assert abs(c.y - target_y) < 2.0
+
+def test_spring_dt_clamping():
+    c = Cube(home_x=0.0, home_y=0.0, x=0.0, y=0.0)
+    # Huge dt (e.g. 1.0s system freeze) should be clamped to 0.04 to prevent explosion
+    spring(c, 100.0, 100.0, dt=1.0)
+    assert not (c.x > 500.0 or c.y > 500.0)
+    assert not (c.vx > 5000.0 or c.vy > 5000.0)
+
+def test_apply_squash_and_jump():
+    cubes = [Cube(home_x=0.0, home_y=0.0, x=0.0, y=0.0, vy=0.0)]
+    apply_squash(cubes, impulse_y=60.0)
+    assert cubes[0].vy == 60.0
+
+    apply_jump(cubes, impulse_y=-100.0)
+    assert cubes[0].vy == -40.0
+
+def test_set_cubes_color():
+    cubes = [Cube(home_x=0.0, home_y=0.0, x=0.0, y=0.0, color='#000000') for _ in range(3)]
+    set_cubes_color(cubes, PALETTE['click'])
+    for c in cubes:
+        assert c.color == PALETTE['click']
