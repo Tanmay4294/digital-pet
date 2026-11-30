@@ -101,6 +101,10 @@ class PetWindow(QWidget):
         # Time delta management
         self.last_tick_time = time.monotonic()
 
+        # Canvas offsets to ground the pet nicely above the taskbar and center horizontally
+        self.offset_x = 45
+        self.offset_y = 85
+
         # Render & physics loop (~60 FPS)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
@@ -165,7 +169,7 @@ class PetWindow(QWidget):
         self.z_spawn_timer += dt
         if self.z_spawn_timer >= 0.8:
             self.z_spawn_timer = 0.0
-            self.z_particles.append(ZParticle(x=95.0, y=30.0))
+            self.z_particles.append(ZParticle(x=self.offset_x + 40.0, y=self.offset_y - 20.0))
 
         # Update active Z particles
         self.z_particles = [z for z in self.z_particles if z.update(dt)]
@@ -299,7 +303,7 @@ class PetWindow(QWidget):
         apply_jump(self.cubes, impulse_y=-100.0)
 
         # Spawn heart above creature center
-        self.heart = HeartParticle(x=80.0, y=10.0)
+        self.heart = HeartParticle(x=self.offset_x + 35.0, y=self.offset_y - 25.0)
 
     # --- Task 2.4 Context Menu and Action Handlers ---
     def contextMenuEvent(self, event):
@@ -368,8 +372,8 @@ class PetWindow(QWidget):
 
         # Draw each particle cube
         cube_size = 8
-        offset_x = 20
-        offset_y = 20
+        offset_x = self.offset_x
+        offset_y = self.offset_y
         ram_burden_color = QColor(PALETTE['ram'])
 
         for c in self.cubes:
