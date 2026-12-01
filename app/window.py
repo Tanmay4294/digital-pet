@@ -14,13 +14,21 @@ from app.animation import (
     apply_jump,
     apply_scatter,
     apply_assemble,
+    apply_dissolve,
+    apply_wave,
     set_cubes_color,
     ZParticle,
     Z_SHAPE,
     ShedParticle,
     LightningParticle,
+    ConfettiParticle,
+    OverlayPropParticle,
     LIGHTNING_SHAPE,
     QUESTION_SHAPE,
+    PARCEL_SHAPE,
+    USB_SHAPE,
+    WATER_SHAPE,
+    EYE_SHAPE,
 )
 from app.states import State, resolve, default_state_context
 from app.monitor import (
@@ -29,7 +37,10 @@ from app.monitor import (
     CpuHysteresis,
     battery_visual,
     NetworkMonitor,
+    UsbMonitor,
 )
+from app.events import EventQueue, DownloadWatcher
+from app.timers import Reminders
 
 # Mini 5x5 pixel heart shape for click reaction
 HEART_SHAPE = [
@@ -111,6 +122,25 @@ class PetWindow(QWidget):
         self.network_monitor = NetworkMonitor(interval=5.0)
         self.network_monitor.start()
 
+        # Overlay Events (Downloads & USB) + Health Reminders
+        self.event_queue = EventQueue()
+        self.overlay_cooldown = 0.0
+        self.overlay_color: Optional[str] = None
+        self.overlay_props: List[OverlayPropParticle] = []
+        self.confetti_particles: List[ConfettiParticle] = []
+
+        self.usb_monitor = UsbMonitor()
+        self.usb_poll_counter = 0
+
+        self.download_watcher = DownloadWatcher(
+            on_complete=lambda p: self.event_queue.push('download', {'path': p})
+        )
+        self.download_watcher.start()
+
+        self.reminders = Reminders()
+        self.reminder_timer = 0.0
+        self.reminder_phase = 0.0
+
         # Drag & Click state
         self.drag_origin: Optional[QPoint] = None
         self.drag_start_global: Optional[QPoint] = None
@@ -164,6 +194,94 @@ class PetWindow(QWidget):
         self.state_context.update(snap)
         self.state_context['cpu_panic'] = self.is_cpu_panic
         self.state_context['online'] = self.network_monitor.online
+
+        # Poll completed downloads (stable file size check)
+        self.download_watcher.poll_stable()
+
+        # Poll USB removable drives every 3 seconds
+        self.usb_poll_counter += 1
+        if self.usb_poll_counter >= 3:
+            self.usb_poll_counter = 0
+            added, removed = self.usb_monitor.poll()
+            if added:
+                self.event_queue.push('usb_plug')
+            if removed:
+                self.event_queue.push('usb_unplug')
+
+        # Check health reminders (suppressed in DND, fullscreen, or focus mode)
+        suppressed = bool(
+            self.state_context.get('dnd')
+            or self.state_context.get('fullscreen')
+            or self.state_context.get('focus')
+        )
+        due = self.reminders.due(suppressed=suppressed)
+        if due and not self.state_context.get('reminder') and not suppressed:
+            r_type = due[0]
+            self.state_context['reminder'] = r_type
+            self.reminder_timer = 4.0
+            self.reminder_phase = 0.0
+            if r_type == 'water':
+                for _ in range(8):
+                    self.confetti_particles.append(
+                        ConfettiParticle(
+                            x=self.offset_x + 42.0,
+                            y=self.offset_y + 10.0,
+                            color=PALETTE['water']
+                        )
+                    )
+            elif r_type == 'break':
+                apply_jump(self.cubes, impulse_y=-55.0)
+
+    def trigger_overlay_event(self, event_type: str):
+        """Plays a short-lived overlay event (download, usb_plug, usb_unplug)."""
+        if event_type == 'download':
+            self.overlay_cooldown = 2.0
+            self.overlay_color = PALETTE['download']
+            apply_jump(self.cubes, impulse_y=-75.0)
+            self.overlay_props.append(
+                OverlayPropParticle(
+                    PARCEL_SHAPE,
+                    x=self.offset_x + 36.0,
+                    y=self.offset_y - 26.0,
+                    color=PALETTE['download'],
+                    cell_size=4,
+                    lifetime=2.0,
+                )
+            )
+            for _ in range(12):
+                self.confetti_particles.append(
+                    ConfettiParticle(
+                        x=self.offset_x + 44.0,
+                        y=self.offset_y + 5.0,
+                        color=PALETTE['download'],
+                    )
+                )
+        elif event_type == 'usb_plug':
+            self.overlay_cooldown = 1.8
+            self.overlay_color = PALETTE['usb']
+            apply_wave(self.cubes, amplitude=10.0)
+            self.overlay_props.append(
+                OverlayPropParticle(
+                    USB_SHAPE,
+                    x=self.offset_x + 36.0,
+                    y=self.offset_y - 28.0,
+                    color=PALETTE['usb'],
+                    cell_size=4,
+                    lifetime=1.8,
+                )
+            )
+        elif event_type == 'usb_unplug':
+            self.overlay_cooldown = 1.5
+            self.overlay_color = PALETTE['usb']
+            apply_dissolve(self.cubes, intensity=4.0)
+            for c in self.cubes[::5]:
+                self.shed_particles.append(
+                    ShedParticle(
+                        x=self.offset_x + c.x,
+                        y=self.offset_y + c.y,
+                        color=PALETTE['usb'],
+                    )
+                )
 
     def trigger_power_transition(self, mode: str, color: str):
         """Triggers a one-shot animation when power state changes."""
@@ -240,18 +358,42 @@ class PetWindow(QWidget):
             if not self.heart.update(dt):
                 self.heart = None
 
-        # Update battery/charging particles
+        # Update battery/charging particles & overlay particles
         self.shed_particles = [p for p in self.shed_particles if p.update(dt)]
+        self.confetti_particles = [p for p in self.confetti_particles if p.update(dt)]
+        self.overlay_props = [p for p in self.overlay_props if p.update(dt)]
         if self.lightning_particle:
             if not self.lightning_particle.update(dt):
                 self.lightning_particle = None
+
+        if self.overlay_cooldown > 0:
+            self.overlay_cooldown = max(0.0, self.overlay_cooldown - dt)
+            if self.overlay_cooldown == 0.0:
+                self.overlay_color = None
+        elif (
+            self.state not in (State.HIDDEN, State.DND, State.CRITICAL_BATTERY, State.CPU_PANIC)
+            and len(self.event_queue) > 0
+        ):
+            nxt = self.event_queue.pop()
+            if nxt is not None:
+                self.trigger_overlay_event(nxt[0])
+
+        # Active reminder countdown
+        if self.state == State.REMINDER:
+            self.reminder_timer -= dt
+            self.reminder_phase += dt * 5.0
+            if self.reminder_timer <= 0.0:
+                self.state_context['reminder'] = None
+                self.reminder_timer = 0.0
 
         self.flash_phase += dt * 8.0
         self.offline_phase += dt * 3.5
 
         # Determine visual color based on state, click, and telemetry
         if not self.is_dragging and self.click_cooldown <= 0:
-            if self.state == State.SLEEP:
+            if self.overlay_cooldown > 0 and self.overlay_color:
+                set_cubes_color(self.cubes, self.overlay_color)
+            elif self.state == State.SLEEP:
                 set_cubes_color(self.cubes, PALETTE['sleep'])
             elif self.state == State.CRITICAL_BATTERY:
                 flash_color = '#ff273c' if math.sin(self.flash_phase) > 0 else '#7a0c18'
@@ -268,6 +410,14 @@ class PetWindow(QWidget):
                     set_cubes_color(self.cubes, self.power_color)
             elif self.state == State.OFFLINE:
                 set_cubes_color(self.cubes, PALETTE['offline'])
+            elif self.state == State.REMINDER:
+                r_type = self.state_context.get('reminder')
+                if r_type == 'break':
+                    set_cubes_color(self.cubes, PALETTE['break'])
+                elif r_type == 'water':
+                    set_cubes_color(self.cubes, PALETTE['water'])
+                elif r_type == 'eyes':
+                    set_cubes_color(self.cubes, PALETTE['eyes'])
             elif self.power_mode == 'cube_shed':
                 set_cubes_color(self.cubes, self.power_color)
             elif self.cpu_val >= 70.0:
@@ -284,6 +434,21 @@ class PetWindow(QWidget):
                 spring(c, c.home_x, c.home_y, dt, k=90.0, damping=12.0)
         elif self.state == State.SLEEP:
             self.advance_sleep(dt)
+        elif self.state == State.REMINDER:
+            r_type = self.state_context.get('reminder')
+            if r_type == 'break':
+                # Warm-orange stretch posture
+                stretch = 1.0 + 0.25 * abs(math.sin(self.reminder_phase))
+                for c in self.cubes:
+                    spring(c, c.home_x, c.home_y * stretch - (stretch - 1.0) * 18.0, dt)
+            elif r_type == 'eyes':
+                # Gentle blink compression periodically
+                blink = 0.45 if math.sin(self.reminder_phase * 1.5) > 0.7 else 1.0
+                for c in self.cubes:
+                    spring(c, c.home_x, 27.0 + (c.home_y - 27.0) * blink, dt)
+            else:
+                for c in self.cubes:
+                    spring(c, c.home_x, c.home_y, dt)
         elif self.state != State.HIDDEN and not self.is_paused:
             self.advance_walk(dt)
         else:
@@ -477,12 +642,55 @@ class PetWindow(QWidget):
                     if qch == '#':
                         painter.fillRect(int(qx_base + qx * q_cell), int(qy_base + qy * q_cell), q_cell, q_cell, q_color)
 
-        # Draw shedding red cubes for low battery
+        # Draw shedding red cubes / purple dissolve particles
         for sp in self.shed_particles:
             if sp.opacity > 0:
                 sp_color = QColor(sp.color)
                 sp_color.setAlphaF(sp.opacity)
                 painter.fillRect(int(sp.x), int(sp.y), 6, 6, sp_color)
+
+        # Draw confetti / water splash particles
+        for cp in self.confetti_particles:
+            if cp.opacity > 0:
+                cp_color = QColor(cp.color)
+                cp_color.setAlphaF(cp.opacity)
+                painter.fillRect(int(cp.x), int(cp.y), 5, 5, cp_color)
+
+        # Draw floating overlay props (parcel, USB connector)
+        for prop in self.overlay_props:
+            if prop.opacity > 0:
+                p_color = QColor(prop.color)
+                p_color.setAlphaF(prop.opacity)
+                for py, prow in enumerate(prop.shape):
+                    for px, pch in enumerate(prow):
+                        if pch == '#':
+                            painter.fillRect(
+                                int(prop.x + px * prop.cell_size),
+                                int(prop.y + py * prop.cell_size),
+                                prop.cell_size,
+                                prop.cell_size,
+                                p_color
+                            )
+
+        # Draw active reminder prop (water drop or eye)
+        if self.state == State.REMINDER:
+            r_type = self.state_context.get('reminder')
+            shape = WATER_SHAPE if r_type == 'water' else (EYE_SHAPE if r_type == 'eyes' else None)
+            if shape:
+                r_color = QColor(PALETTE.get(r_type, PALETTE['walk']))
+                r_cell = 4
+                rx_base = self.offset_x + 36
+                ry_base = self.offset_y - 26 + math.sin(self.reminder_phase) * 2.5
+                for ry, rrow in enumerate(shape):
+                    for rx, rch in enumerate(rrow):
+                        if rch == '#':
+                            painter.fillRect(
+                                int(rx_base + rx * r_cell),
+                                int(ry_base + ry * r_cell),
+                                r_cell,
+                                r_cell,
+                                r_color
+                            )
 
         # Draw each particle cube
         cube_size = 8
@@ -508,4 +716,6 @@ class PetWindow(QWidget):
     def closeEvent(self, event):
         if hasattr(self, 'network_monitor') and self.network_monitor:
             self.network_monitor.stop()
+        if hasattr(self, 'download_watcher') and self.download_watcher:
+            self.download_watcher.stop()
         super().closeEvent(event)

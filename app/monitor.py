@@ -187,3 +187,35 @@ class NetworkMonitor:
         if self._thread is not None:
             self._thread.join(timeout=0.5)
             self._thread = None
+
+
+def removable_drives() -> set:
+    """
+    Returns currently mounted removable storage drive letters/paths.
+    Caveat: non-storage USB peripherals are not covered by disk partitions.
+    """
+    try:
+        return {
+            p.device for p in psutil.disk_partitions(all=False)
+            if 'removable' in p.opts.lower()
+        }
+    except Exception:
+        return set()
+
+
+class UsbMonitor:
+    """
+    Compares removable-drive snapshots every ~3s.
+    Captures initial snapshot on creation so startup never emits false greetings.
+    """
+    def __init__(self, snapshot_fn=removable_drives):
+        self.snapshot_fn = snapshot_fn
+        self.known_drives = set(self.snapshot_fn())
+
+    def poll(self) -> Tuple[set, set]:
+        """Returns (added_drives, removed_drives) since last poll."""
+        current = set(self.snapshot_fn())
+        added = current - self.known_drives
+        removed = self.known_drives - current
+        self.known_drives = current
+        return added, removed

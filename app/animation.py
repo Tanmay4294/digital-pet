@@ -66,6 +66,39 @@ QUESTION_SHAPE = [
     "  #  ",
 ]
 
+# Pixel parcel for download complete
+PARCEL_SHAPE = [
+    "#####",
+    "# # #",
+    "#####",
+    "#####",
+]
+
+# Pixel USB connector for USB plug/unplug
+USB_SHAPE = [
+    " ### ",
+    " # # ",
+    "#####",
+    " ### ",
+    "  #  ",
+]
+
+# Pixel water drop for water reminder
+WATER_SHAPE = [
+    "  #  ",
+    " ### ",
+    "#####",
+    "#####",
+    " ### ",
+]
+
+# Pixel eye for eye-rest reminder
+EYE_SHAPE = [
+    " ### ",
+    "# # #",
+    " ### ",
+]
+
 class ZParticle:
     def __init__(self, x: float, y: float):
         self.x = x
@@ -118,6 +151,45 @@ class LightningParticle:
         self.opacity = max(0.0, 1.0 - (self.age / self.lifetime))
         return self.age < self.lifetime
 
+class ConfettiParticle:
+    """Bursting confetti / splash cube particle for downloads, water, and celebrations."""
+    def __init__(self, x: float, y: float, color: str = '#16e0ff'):
+        import random
+        self.x = x
+        self.y = y
+        self.vx = (random.random() - 0.5) * 90.0
+        self.vy = -40.0 - random.random() * 55.0
+        self.color = color
+        self.opacity = 1.0
+        self.lifetime = 1.1
+        self.age = 0.0
+
+    def update(self, dt: float) -> bool:
+        self.age += dt
+        self.vy += 130.0 * dt
+        self.x += self.vx * dt
+        self.y += self.vy * dt
+        self.opacity = max(0.0, 1.0 - (self.age / self.lifetime))
+        return self.age < self.lifetime
+
+class OverlayPropParticle:
+    """Generic floating pixel-shape prop (parcel, USB connector, etc.) with fadeout."""
+    def __init__(self, shape: List[str], x: float, y: float, color: str, cell_size: int = 4, lifetime: float = 2.0):
+        self.shape = shape
+        self.x = x
+        self.y = y
+        self.color = color
+        self.cell_size = cell_size
+        self.opacity = 1.0
+        self.lifetime = lifetime
+        self.age = 0.0
+
+    def update(self, dt: float) -> bool:
+        self.age += dt
+        self.y -= 8.0 * dt
+        self.opacity = max(0.0, 1.0 - (self.age / self.lifetime))
+        return self.age < self.lifetime
+
 def apply_squash(cubes: List, impulse_y: float = 60.0):
     """
     Applies vertical squash/bounce impulse to all cubes, which springs back to home positions.
@@ -152,6 +224,23 @@ def apply_assemble(cubes: List, spread: float = 28.0):
         c.y = c.home_y + (random.random() * 2 - 1) * spread
         c.vx = 0.0
         c.vy = 0.0
+
+def apply_dissolve(cubes: List, intensity: float = 5.0):
+    """
+    Pushes cubes outward with velocity for a dissolving farewell effect,
+    then spring physics pulls them back to home.
+    """
+    import random
+    for c in cubes:
+        c.vx += (random.random() * 2 - 1) * intensity * 35.0
+        c.vy += (random.random() * 2 - 1) * intensity * 35.0
+
+def apply_wave(cubes: List, amplitude: float = 12.0):
+    """
+    Applies a sequential vertical wave velocity across the cubes.
+    """
+    for i, c in enumerate(cubes):
+        c.vy -= amplitude * (1.0 + 0.3 * sin(i * 0.5)) * 5.0
 
 def set_cubes_color(cubes: List, color: str):
     """
