@@ -47,6 +47,25 @@ Z_SHAPE = [
     "####",
 ]
 
+# Pixel lightning bolt for charging state
+LIGHTNING_SHAPE = [
+    "  ##",
+    " ## ",
+    "####",
+    " ## ",
+    "#   ",
+]
+
+# Pixel question mark for offline state
+QUESTION_SHAPE = [
+    " ### ",
+    "#   #",
+    "  ## ",
+    "  #  ",
+    "     ",
+    "  #  ",
+]
+
 class ZParticle:
     def __init__(self, x: float, y: float):
         self.x = x
@@ -59,6 +78,43 @@ class ZParticle:
         self.age += dt
         self.y -= 18.0 * dt  # float slowly upward
         self.x += 10.0 * dt  # drift right
+        self.opacity = max(0.0, 1.0 - (self.age / self.lifetime))
+        return self.age < self.lifetime
+
+class ShedParticle:
+    """Falling red cube particle for low-battery shedding (<20%)."""
+    def __init__(self, x: float, y: float, color: str = '#ed3447'):
+        import random
+        self.x = x
+        self.y = y
+        self.vx = (random.random() - 0.5) * 30.0
+        self.vy = -10.0 + random.random() * 20.0
+        self.color = color
+        self.opacity = 1.0
+        self.lifetime = 1.0
+        self.age = 0.0
+
+    def update(self, dt: float) -> bool:
+        self.age += dt
+        self.vy += 120.0 * dt  # gravity
+        self.x += self.vx * dt
+        self.y += self.vy * dt
+        self.opacity = max(0.0, 1.0 - (self.age / self.lifetime))
+        return self.age < self.lifetime
+
+class LightningParticle:
+    """Floating lightning bolt particle shown once on charging start."""
+    def __init__(self, x: float, y: float, color: str = '#35df70'):
+        self.x = x
+        self.y = y
+        self.color = color
+        self.opacity = 1.0
+        self.lifetime = 1.4
+        self.age = 0.0
+
+    def update(self, dt: float) -> bool:
+        self.age += dt
+        self.y -= 16.0 * dt
         self.opacity = max(0.0, 1.0 - (self.age / self.lifetime))
         return self.age < self.lifetime
 
@@ -84,6 +140,18 @@ def apply_scatter(cubes: List, intensity: float = 6.0):
     for c in cubes:
         c.vx += (random.random() * 2 - 1) * intensity * 20.0
         c.vy += (random.random() * 2 - 1) * intensity * 20.0
+
+def apply_assemble(cubes: List, spread: float = 28.0):
+    """
+    Displaces cubes outward from their home positions so spring physics
+    smoothly reassembles them back into the creature shape.
+    """
+    import random
+    for c in cubes:
+        c.x = c.home_x + (random.random() * 2 - 1) * spread
+        c.y = c.home_y + (random.random() * 2 - 1) * spread
+        c.vx = 0.0
+        c.vy = 0.0
 
 def set_cubes_color(cubes: List, color: str):
     """

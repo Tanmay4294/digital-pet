@@ -13,12 +13,23 @@ from app.animation import (
     apply_squash,
     apply_jump,
     apply_scatter,
+    apply_assemble,
     set_cubes_color,
     ZParticle,
     Z_SHAPE,
+    ShedParticle,
+    LightningParticle,
+    LIGHTNING_SHAPE,
+    QUESTION_SHAPE,
 )
 from app.states import State, resolve, default_state_context
-from app.monitor import idle_seconds, system_snapshot, CpuHysteresis
+from app.monitor import (
+    idle_seconds,
+    system_snapshot,
+    CpuHysteresis,
+    battery_visual,
+    NetworkMonitor,
+)
 
 # Mini 5x5 pixel heart shape for click reaction
 HEART_SHAPE = [
@@ -88,6 +99,18 @@ class PetWindow(QWidget):
         self.is_cpu_panic = False
         self.is_ram_burden = False
 
+        # Power & Network state
+        self.power_mode = 'normal'
+        self.power_color = PALETTE['walk']
+        self.last_power_mode: Optional[str] = None
+        self.shed_particles: List[ShedParticle] = []
+        self.lightning_particle: Optional[LightningParticle] = None
+        self.flash_phase = 0.0
+        self.offline_phase = 0.0
+
+        self.network_monitor = NetworkMonitor(interval=5.0)
+        self.network_monitor.start()
+
         # Drag & Click state
         self.drag_origin: Optional[QPoint] = None
         self.drag_start_global: Optional[QPoint] = None
@@ -117,7 +140,7 @@ class PetWindow(QWidget):
         self.telemetry_timer.start(1000)
 
     def sample_telemetry(self):
-        """Samples CPU, RAM, battery metrics without blocking GUI thread."""
+        """Samples CPU, RAM, battery, and network metrics without blocking GUI thread."""
         snap = system_snapshot()
         self.cpu_val = snap['cpu']
         self.ram_val = snap['ram']
@@ -129,9 +152,41 @@ class PetWindow(QWidget):
         # Speed adjustment: slow gait under high RAM load
         self.speed = self.base_speed * 0.5 if self.is_ram_burden else self.base_speed
 
-        # Update state context
+        # Battery & charging state (animate once on power-state change)
+        mode, color = battery_visual(snap['battery'], snap['plugged'])
+        self.power_mode = mode
+        self.power_color = color
+        if self.last_power_mode is not None and mode != self.last_power_mode:
+            self.trigger_power_transition(mode, color)
+        self.last_power_mode = mode
+
+        # Update state context with telemetry and debounced network status
         self.state_context.update(snap)
         self.state_context['cpu_panic'] = self.is_cpu_panic
+        self.state_context['online'] = self.network_monitor.online
+
+    def trigger_power_transition(self, mode: str, color: str):
+        """Triggers a one-shot animation when power state changes."""
+        if mode == 'charging_fill':
+            apply_jump(self.cubes, impulse_y=-70.0)
+            self.lightning_particle = LightningParticle(
+                x=self.offset_x + 35.0,
+                y=self.offset_y - 25.0,
+                color=color
+            )
+        elif mode == 'full_gold':
+            apply_jump(self.cubes, impulse_y=-85.0)
+        elif mode == 'cube_shed':
+            for c in self.cubes[::6]:
+                self.shed_particles.append(
+                    ShedParticle(x=self.offset_x + c.x, y=self.offset_y + c.y, color=color)
+                )
+        elif mode == 'critical_flash':
+            apply_squash(self.cubes, impulse_y=50.0)
+            for c in self.cubes[::5]:
+                self.shed_particles.append(
+                    ShedParticle(x=self.offset_x + c.x, y=self.offset_y + c.y, color=color)
+                )
 
     def advance_walk(self, dt: float):
         if self.is_paused:
@@ -185,22 +240,38 @@ class PetWindow(QWidget):
             if not self.heart.update(dt):
                 self.heart = None
 
+        # Update battery/charging particles
+        self.shed_particles = [p for p in self.shed_particles if p.update(dt)]
+        if self.lightning_particle:
+            if not self.lightning_particle.update(dt):
+                self.lightning_particle = None
+
+        self.flash_phase += dt * 8.0
+        self.offline_phase += dt * 3.5
+
         # Determine visual color based on state, click, and telemetry
         if not self.is_dragging and self.click_cooldown <= 0:
             if self.state == State.SLEEP:
                 set_cubes_color(self.cubes, PALETTE['sleep'])
+            elif self.state == State.CRITICAL_BATTERY:
+                flash_color = '#ff273c' if math.sin(self.flash_phase) > 0 else '#7a0c18'
+                set_cubes_color(self.cubes, flash_color)
             elif self.is_cpu_panic or self.state == State.CPU_PANIC:
                 set_cubes_color(self.cubes, PALETTE['cpu_panic'])
                 if self.cpu_val >= 99.0:
                     apply_scatter(self.cubes, intensity=3.0)
-            elif self.cpu_val >= 70.0:
-                set_cubes_color(self.cubes, PALETTE['cpu_warm'])
             elif self.state == State.CHARGING:
-                set_cubes_color(self.cubes, PALETTE['charging'])
-            elif self.state == State.CRITICAL_BATTERY:
-                set_cubes_color(self.cubes, PALETTE['low_battery'])
+                if self.power_mode == 'full_gold':
+                    gold_color = '#ffd05a' if math.sin(self.flash_phase * 0.6) > 0 else '#ffe999'
+                    set_cubes_color(self.cubes, gold_color)
+                else:
+                    set_cubes_color(self.cubes, self.power_color)
             elif self.state == State.OFFLINE:
                 set_cubes_color(self.cubes, PALETTE['offline'])
+            elif self.power_mode == 'cube_shed':
+                set_cubes_color(self.cubes, self.power_color)
+            elif self.cpu_val >= 70.0:
+                set_cubes_color(self.cubes, PALETTE['cpu_warm'])
             elif self.is_ram_burden:
                 # Normal walk color base, top cubes will render as orange burden
                 set_cubes_color(self.cubes, PALETTE['walk'])
@@ -257,6 +328,11 @@ class PetWindow(QWidget):
         if old_state == State.SLEEP and new_state != State.SLEEP:
             self.z_particles.clear()
             set_cubes_color(self.cubes, PALETTE['walk'])
+
+        # Restored from Offline: cyan rebuild animation
+        if old_state == State.OFFLINE and new_state != State.OFFLINE:
+            set_cubes_color(self.cubes, PALETTE['walk'])
+            apply_assemble(self.cubes, spread=28.0)
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
@@ -377,6 +453,37 @@ class PetWindow(QWidget):
                                 py = int(z.y + zy * z_cell)
                                 painter.fillRect(px, py, z_cell, z_cell, z_color)
 
+        # Draw charging lightning particle if active
+        if self.lightning_particle and self.lightning_particle.opacity > 0:
+            l_color = QColor(self.lightning_particle.color)
+            l_color.setAlphaF(self.lightning_particle.opacity)
+            l_cell = 4
+            for ly, lrow in enumerate(LIGHTNING_SHAPE):
+                for lx, lch in enumerate(lrow):
+                    if lch == '#':
+                        px = int(self.lightning_particle.x + lx * l_cell)
+                        py = int(self.lightning_particle.y + ly * l_cell)
+                        painter.fillRect(px, py, l_cell, l_cell, l_color)
+
+        # Draw offline '?' prop above creature
+        if self.state == State.OFFLINE:
+            q_color = QColor(PALETTE['offline'])
+            q_cell = 3
+            bob_y = math.sin(self.offline_phase) * 3.0
+            qx_base = self.offset_x + 38
+            qy_base = self.offset_y - 26 + bob_y
+            for qy, qrow in enumerate(QUESTION_SHAPE):
+                for qx, qch in enumerate(qrow):
+                    if qch == '#':
+                        painter.fillRect(int(qx_base + qx * q_cell), int(qy_base + qy * q_cell), q_cell, q_cell, q_color)
+
+        # Draw shedding red cubes for low battery
+        for sp in self.shed_particles:
+            if sp.opacity > 0:
+                sp_color = QColor(sp.color)
+                sp_color.setAlphaF(sp.opacity)
+                painter.fillRect(int(sp.x), int(sp.y), 6, 6, sp_color)
+
         # Draw each particle cube
         cube_size = 8
         offset_x = self.offset_x
@@ -397,3 +504,8 @@ class PetWindow(QWidget):
                 cube_size,
                 color
             )
+
+    def closeEvent(self, event):
+        if hasattr(self, 'network_monitor') and self.network_monitor:
+            self.network_monitor.stop()
+        super().closeEvent(event)

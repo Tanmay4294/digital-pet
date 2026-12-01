@@ -1,7 +1,9 @@
 import sys
 import ctypes
+import socket
+import threading
 from ctypes import wintypes
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, Tuple
 import psutil
 
 # Prime the first cpu reading as per blueprint specification
@@ -86,3 +88,102 @@ class CpuHysteresis:
             self.high_samples = 0
             self.low_samples = 0
         return self.in_panic
+
+
+def battery_visual(percent: Optional[float], plugged: bool) -> Tuple[str, str]:
+    """
+    Maps battery percentage and AC plugged state to (mode, hex_color).
+    Modes: 'normal', 'charging_fill', 'full_gold', 'critical_flash', 'cube_shed'.
+    """
+    if percent is None:
+        return ('normal', '#20d6c7')
+    if plugged:
+        if percent >= 100:
+            return ('full_gold', '#ffd05a')
+        return ('charging_fill', '#35df70')
+    if percent < 5:
+        return ('critical_flash', '#ff273c')
+    if percent < 20:
+        return ('cube_shed', '#ed3447')
+    return ('normal', '#20d6c7')
+
+
+def is_online(host: str = '1.1.1.1', port: int = 443, timeout: float = 1.0) -> bool:
+    """
+    Tests internet reachability (non-Wi-Fi-specific) via TCP socket connect.
+    Must be called from a worker thread, never inside paintEvent or GUI thread.
+    """
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+class NetworkDebouncer:
+    """
+    Debounces online/offline transitions so transient packet drops do not flicker state.
+    """
+    def __init__(self, offline_count: int = 2, online_count: int = 2):
+        self.offline_count = offline_count
+        self.online_count = online_count
+        self.consecutive_offline = 0
+        self.consecutive_online = 0
+        self.online = True
+
+    def update(self, raw_online: bool) -> bool:
+        if raw_online:
+            self.consecutive_online += 1
+            self.consecutive_offline = 0
+            if self.consecutive_online >= self.online_count:
+                self.online = True
+        else:
+            self.consecutive_offline += 1
+            self.consecutive_online = 0
+            if self.consecutive_offline >= self.offline_count:
+                self.online = False
+        return self.online
+
+
+class NetworkMonitor:
+    """
+    Runs non-blocking connectivity checks in a background daemon thread.
+    """
+    def __init__(self, interval: float = 5.0, probe_fn=is_online):
+        self.interval = interval
+        self.probe_fn = probe_fn
+        self.debouncer = NetworkDebouncer()
+        self._lock = threading.Lock()
+        self._online = True
+        self._stop_event = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    @property
+    def online(self) -> bool:
+        with self._lock:
+            return self._online
+
+    def check_once(self) -> bool:
+        raw = self.probe_fn()
+        debounced = self.debouncer.update(raw)
+        with self._lock:
+            self._online = debounced
+        return debounced
+
+    def _run(self):
+        while not self._stop_event.is_set():
+            self.check_once()
+            self._stop_event.wait(self.interval)
+
+    def start(self):
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop_event.clear()
+        self._thread = threading.Thread(target=self._run, daemon=True, name="NetworkMonitor")
+        self._thread.start()
+
+    def stop(self):
+        self._stop_event.set()
+        if self._thread is not None:
+            self._thread.join(timeout=0.5)
+            self._thread = None
