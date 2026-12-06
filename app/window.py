@@ -1566,12 +1566,6 @@ class PetWindow(QWidget):
                             heart_color,
                         )
 
-        # Small level marker remains within the pet's own window bounds.
-        if self.level > 1:
-            level_color = QColor(PALETTE['level_up'] if self._level_up_timer > 0 else PALETTE['white'])
-            for i in range(min(self.level, 6)):
-                painter.fillRect(8 + i * 5, 8, 3, 3, level_color)
-
     def closeEvent(self, event):
         try:
             self.save_current_settings()
