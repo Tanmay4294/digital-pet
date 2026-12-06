@@ -138,6 +138,7 @@ class PetWindow(QWidget):
         )
         self.audio_monitor.start()
         self.music_phase = 0.0
+        self.music_dance_phase = 0.0
         self.idle_phase = 0.0
         self.blink_timer = random.uniform(2.5, 5.0)
         self.blink_remaining = 0.0
@@ -819,6 +820,10 @@ class PetWindow(QWidget):
         music_level = self.audio_monitor.level
         music_beat = self.audio_monitor.beat
         self.music_phase += dt * (5.0 + music_level * 12.0)
+        if self.audio_monitor.is_playing:
+            # Keep horizontal travel steady even when the audio is quiet;
+            # beat strength controls only the height of each jump.
+            self.music_dance_phase += dt * 3.8
 
         # Determine visual color based on state, click, and telemetry
         if self.is_dragging:
@@ -917,7 +922,7 @@ class PetWindow(QWidget):
                 cube.vx = 0.0
                 cube.vy = 0.0
         elif self.audio_monitor.is_playing and self.state != State.HIDDEN:
-            apply_equalizer_dance(self.cubes, self.music_phase, intensity=music_level, dt=dt, beat=music_beat)
+            apply_equalizer_dance(self.cubes, self.music_phase, intensity=music_level, dt=dt, beat=music_beat, dance_phase=self.music_dance_phase)
         elif self.landing_elapsed < self.landing_duration:
             self.landing_elapsed = min(self.landing_duration, self.landing_elapsed + dt)
             min_y = min((c.home_y for c in self.cubes), default=0.0)
@@ -965,7 +970,7 @@ class PetWindow(QWidget):
         elif self.state == State.TYPING:
             apply_ripple(self.cubes, self.music_phase, speed=self.state_context.get('typing_rate', 0.0), dt=dt)
         elif self.state == State.MUSIC:
-            apply_equalizer_dance(self.cubes, self.music_phase, intensity=music_level, dt=dt, beat=music_beat)
+            apply_equalizer_dance(self.cubes, self.music_phase, intensity=music_level, dt=dt, beat=music_beat, dance_phase=self.music_dance_phase)
         elif self.state == State.REMINDER:
             r_type = self.state_context.get('reminder')
             if r_type == 'break':

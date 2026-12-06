@@ -413,7 +413,7 @@ def apply_ripple(cubes: List, phase: float, speed: float = 1.0, dt: float = 0.01
         spring(c, c.home_x, target_y, dt)
 
 
-def apply_equalizer_dance(cubes: List, phase: float, intensity: float = 0.0, dt: float = 0.016, beat: float = 0.0):
+def apply_equalizer_dance(cubes: List, phase: float, intensity: float = 0.0, dt: float = 0.016, beat: float = 0.0, dance_phase: Optional[float] = None):
     """
     Stretch and bounce each cube column like a rainbow audio visualizer.
     """
@@ -438,10 +438,10 @@ def apply_equalizer_dance(cubes: List, phase: float, intensity: float = 0.0, dt:
             shake = sin(shake_phase) * (0.35 + 25.0 * beat_strength)
             # Trace an upper semicircle in each direction: land at each side,
             # then lift through the middle as the pet travels across.
-            dance_phase = phase * 0.65
+            sway_phase = phase * 0.65 if dance_phase is None else dance_phase
             dance_span = 12.0 + 2.0 * strength
-            side_bounce = cos(dance_phase) * dance_span
-            dance_jump = -abs(sin(dance_phase)) * (15.0 + 2.0 * strength) * beat_strength
+            side_bounce = cos(sway_phase) * dance_span
+            dance_jump = -abs(sin(sway_phase)) * (15.0 + 2.0 * strength) * beat_strength
             target_y = center + (cube.home_y - center) * stretch + bounce + shake + dance_jump
             target_x = cube.home_x + side_bounce + sin(shake_phase * 0.83) * beat_strength * 5.0
             spring(cube, target_x, target_y, dt, k=240.0, damping=14.0)
