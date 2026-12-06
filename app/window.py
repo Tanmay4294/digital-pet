@@ -1610,7 +1610,7 @@ class PetWindow(QWidget):
         width = min(max_width, max(40, int(text_width + 16)))
         height = len(lines) * line_height + 12
         x = max(2, min(self.offset_x + 5, self.width() - width - 2))
-        y = max(2, self.offset_y - height - 12)
+        y = max(2, self.offset_y - height - 24)
         edge = QColor(PALETTE['white'])
         fill = QColor(PALETTE['tray_background'])
         painter.fillRect(x + 4, y, width - 8, height, fill)

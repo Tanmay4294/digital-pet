@@ -28,8 +28,19 @@ def test_equalizer_bounce_grows_with_audio_level():
     loud = Cube(0.0, 0.0, 0.0, 0.0)
     apply_equalizer_dance([quiet], phase=1.5708, intensity=0.0, dt=0.016)
     apply_equalizer_dance([loud], phase=1.5708, intensity=1.0, dt=0.016)
-    assert loud.y < quiet.y
+    assert abs(loud.y) > abs(quiet.y)
     assert loud.color == quiet.color
+
+
+def test_equalizer_stretches_columns_into_audio_bars():
+    quiet_top = Cube(0.0, 0.0, 0.0, 0.0)
+    quiet_bottom = Cube(0.0, 54.0, 0.0, 54.0)
+    loud_top = Cube(0.0, 0.0, 0.0, 0.0)
+    loud_bottom = Cube(0.0, 54.0, 0.0, 54.0)
+    apply_equalizer_dance([quiet_top, quiet_bottom], phase=1.2, intensity=0.0, dt=0.016)
+    apply_equalizer_dance([loud_top, loud_bottom], phase=1.2, intensity=1.0, dt=0.016)
+    assert loud_top.y < quiet_top.y
+    assert loud_bottom.y > quiet_bottom.y
 
 def test_apply_squash_and_jump():
     cubes = [Cube(home_x=0.0, home_y=0.0, x=0.0, y=0.0, vy=0.0)]

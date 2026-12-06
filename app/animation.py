@@ -415,14 +415,24 @@ def apply_ripple(cubes: List, phase: float, speed: float = 1.0, dt: float = 0.01
 
 def apply_equalizer_dance(cubes: List, phase: float, intensity: float = 0.0, dt: float = 0.016):
     """
-    Applies rainbow equalizer colors and a bounce scaled by live loopback RMS intensity.
+    Stretch and bounce each cube column like a rainbow audio visualizer.
     """
     strength = max(0.0, min(1.0, float(intensity)))
     set_equalizer_colors(cubes)
-    for c in cubes:
-        col = int(c.home_x // 9) % len(RAINBOW_PALETTE)
-        bounce = (3.0 + 18.0 * strength) * abs(sin(phase + col * 0.7))
-        spring(c, c.home_x, c.home_y - bounce, dt)
+    columns = {}
+    for cube in cubes:
+        columns.setdefault(int(cube.home_x // 9), []).append(cube)
+
+    for col, column_cubes in columns.items():
+        top = min(cube.home_y for cube in column_cubes)
+        bottom = max(cube.home_y for cube in column_cubes)
+        center = (top + bottom) * 0.5
+        activity = 0.12 + 0.88 * abs(sin(phase * 1.15 + col * 1.25))
+        stretch = 1.0 + (0.12 + 0.48 * strength) * activity
+        bounce = sin(phase * 0.75 + col * 1.7) * (2.0 + 7.0 * strength) * activity
+        for cube in column_cubes:
+            target_y = center + (cube.home_y - center) * stretch + bounce
+            spring(cube, cube.home_x, target_y, dt, k=180.0, damping=17.0)
 
 
 def set_equalizer_colors(cubes: List):
