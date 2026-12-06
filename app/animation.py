@@ -419,6 +419,7 @@ def apply_equalizer_dance(cubes: List, phase: float, intensity: float = 0.0, dt:
     """
     strength = max(0.0, min(1.0, float(intensity)))
     beat_strength = max(0.0, min(1.0, float(beat)))
+    visualizer_beat = max(beat_strength ** 1.2, strength * 0.35)
     set_equalizer_colors(cubes)
     columns = {}
     for cube in cubes:
@@ -429,13 +430,13 @@ def apply_equalizer_dance(cubes: List, phase: float, intensity: float = 0.0, dt:
         bottom = max(cube.home_y for cube in column_cubes)
         center = (top + bottom) * 0.5
         activity = 0.12 + 0.88 * abs(sin(phase * 1.15 + col * 1.25))
-        stretch = 1.0 + (0.02 + 0.38 * strength) * activity
-        bounce = sin(phase * 0.75 + col * 1.7) * (0.5 + 5.0 * strength) * activity
+        stretch = 1.0 + (0.015 + 0.58 * visualizer_beat) * activity
+        bounce = sin(phase * 0.75 + col * 1.7) * (0.2 + 9.0 * visualizer_beat) * activity
         for index, cube in enumerate(column_cubes):
             # Transient loopback energy drives a visible, fast shake; quieter
             # passages keep the same gentle column motion at lower amplitude.
             shake_phase = phase * 4.2 + index * 2.4 + col * 0.9
-            shake = sin(shake_phase) * (0.35 + 25.0 * beat_strength)
+            shake = sin(shake_phase) * (0.2 + 32.0 * beat_strength)
             # Trace an upper semicircle in each direction: land at each side,
             # then lift through the middle as the pet travels across. Scale
             # both axes together so quiet beats stay calm and strong beats
@@ -446,7 +447,7 @@ def apply_equalizer_dance(cubes: List, phase: float, intensity: float = 0.0, dt:
             side_bounce = cos(sway_phase) * dance_span
             dance_jump = -abs(sin(sway_phase)) * (15.0 + 2.0 * strength) * dance_scale
             target_y = center + (cube.home_y - center) * stretch + bounce + shake + dance_jump
-            target_x = cube.home_x + side_bounce + sin(shake_phase * 0.83) * beat_strength * 5.0
+            target_x = cube.home_x + side_bounce + sin(shake_phase * 0.83) * beat_strength * 10.0
             spring(cube, target_x, target_y, dt, k=240.0, damping=14.0)
 
 
