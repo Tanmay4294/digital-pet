@@ -135,6 +135,30 @@ def test_drag_and_landing_squash(qapp):
     
     window.close()
 
+
+def test_edge_anchor_tracks_resized_window_and_holds_position(qapp, monkeypatch, tmp_path):
+    window = PetWindow(settings_path=tmp_path / 'settings.json')
+    window.edge_anchor_enabled = True
+    window.is_paused = True
+    monkeypatch.setattr('app.window.eligible_foreground_window', lambda: (300, 250, 700, 500))
+
+    window.poll_edge_anchor()
+    first_target = window.anchor_target
+    assert first_target is not None
+    window.move(first_target)
+    window.advance_edge_anchor(0.016)
+    assert window.anchor_target == first_target
+
+    monkeypatch.setattr('app.window.eligible_foreground_window', lambda: (500, 350, 750, 550))
+    window.poll_edge_anchor()
+    assert window.anchor_target != first_target
+    resized_target = window.anchor_target
+    window.move(resized_target)
+    window.advance_walk(0.016)
+    assert window.pos() == resized_target
+    assert window.anchor_target == resized_target
+    window.close()
+
 def test_heart_particle_lifecycle():
     h = HeartParticle(100, 100)
     assert h.opacity == 1.0

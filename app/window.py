@@ -189,7 +189,6 @@ class PetWindow(QWidget):
         self.anchor_target: Optional[QPoint] = None
         self.anchor_climb = False
         self.anchor_return_pos: Optional[QPoint] = None
-        self._last_anchor_telemetry = 0.0
         self.mood = self.stats.mood
         self.hunger = self.stats.hunger
         self.energy = self.stats.energy
@@ -289,6 +288,10 @@ class PetWindow(QWidget):
         self.telemetry_timer.timeout.connect(self.sample_telemetry)
         self.telemetry_timer.start(1000)
 
+        self.anchor_poll_timer = QTimer(self)
+        self.anchor_poll_timer.timeout.connect(self.poll_edge_anchor)
+        self.anchor_poll_timer.start(300)
+
         self.stats_timer = QTimer(self)
         self.stats_timer.timeout.connect(self.save_current_settings)
         self.stats_timer.start(60000)
@@ -320,12 +323,6 @@ class PetWindow(QWidget):
         self.state_context['online'] = self.network_monitor.online
         self.state_context['typing_rate'] = self.typing_monitor.rate()
         self.state_context['music'] = self.audio_monitor.is_playing
-
-        now = time.monotonic()
-        if self.edge_anchor_enabled and now - self._last_anchor_telemetry >= 1.0:
-            self._last_anchor_telemetry = now
-            self.foreground_rect = eligible_foreground_window()
-            self.update_edge_anchor_target()
 
         # Poll completed downloads (stable file size check)
         self.download_watcher.poll_stable()
@@ -558,6 +555,13 @@ class PetWindow(QWidget):
         self.anchor_target = QPoint(target_x, target_y)
         self.anchor_climb = True
 
+    def poll_edge_anchor(self):
+        """Track the active app's top edge, including frequent size and position changes."""
+        if not self.edge_anchor_enabled or self.is_dragging:
+            return
+        self.foreground_rect = eligible_foreground_window()
+        self.update_edge_anchor_target()
+
     def taskbar_fallback_position(self) -> QPoint:
         screen = self.screen() or QApplication.primaryScreen()
         if screen is None:
@@ -571,13 +575,13 @@ class PetWindow(QWidget):
             return False
         dx, dy = target.x() - self.x(), target.y() - self.y()
         distance = math.hypot(dx, dy)
-        if distance <= max(2.0, self.speed * dt):
+        anchor_speed = 520.0
+        if distance <= max(2.0, anchor_speed * dt):
             self.move(target)
-            self.anchor_target = None
-            self.anchor_return_pos = None
+            # Retain the destination so anchored mode holds position instead of walking away.
             self.anchor_climb = False
             return True
-        step = min(distance, self.speed * dt)
+        step = min(distance, anchor_speed * dt)
         self.move(self.x() + round(dx / distance * step), self.y() + round(dy / distance * step))
         return True
 
@@ -656,13 +660,14 @@ class PetWindow(QWidget):
                 )
 
     def advance_walk(self, dt: float):
-        if self.is_paused:
-            return
-
-        if self.edge_anchor_enabled and (self.anchor_target is not None or self.anchor_return_pos is not None):
-            self.advance_edge_anchor(dt)
+        if self.edge_anchor_enabled:
+            if self.anchor_target is not None or self.anchor_return_pos is not None:
+                self.advance_edge_anchor(dt)
             for c in self.cubes:
                 spring(c, c.home_x, c.home_y, dt)
+            return
+
+        if self.is_paused:
             return
 
         screen = self.screen()
@@ -904,6 +909,8 @@ class PetWindow(QWidget):
                     else:
                         target_y = c.home_y
                 spring(c, c.home_x, target_y, dt, k=100.0, damping=15.0)
+        elif self.edge_anchor_enabled and self.state != State.HIDDEN:
+            self.advance_walk(dt)
         elif self.state == State.DND:
             # Gray compact DND posture
             for c in self.cubes:

@@ -146,7 +146,8 @@ def eligible_foreground_window() -> Optional[Tuple[int, int, int, int]]:
         if (style & win32con.WS_CAPTION) != win32con.WS_CAPTION or win32gui.IsZoomed(hwnd):
             return None
         left, top, right, bottom = win32gui.GetWindowRect(hwnd)
-        if right - left < 250 or bottom - top < 180:
+        # Small restored windows are valid sit targets; reject only tiny popups.
+        if right - left < 120 or bottom - top < 100:
             return None
         monitor = win32api.MonitorFromWindow(hwnd, win32con.MONITOR_DEFAULTTONEAREST)
         work = win32api.GetMonitorInfo(monitor)['Work']
