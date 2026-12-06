@@ -436,11 +436,11 @@ def apply_equalizer_dance(cubes: List, phase: float, intensity: float = 0.0, dt:
             # Transient loopback energy drives a visible, fast shake; quieter
             # passages keep the same gentle column motion at lower amplitude.
             bpm_shake = 0.0
-            if bpm >= 130.0:
-                bpm_shake = 0.45 + 0.55 * min(1.0, (bpm - 130.0) / 70.0)
+            if bpm >= 120.0:
+                bpm_shake = 0.65 + 0.35 * min(1.0, (bpm - 120.0) / 60.0)
             shake_phase = phase * (4.2 + bpm_shake * 3.0) + index * 2.4 + col * 0.9
             cube_shake = max(max(0.0, (beat_strength - 0.55) / 0.45) ** 1.5, bpm_shake)
-            shake = sin(shake_phase) * cube_shake * 10.0
+            shake = sin(shake_phase) * cube_shake * 16.0
             # Trace an upper semicircle in each direction: land at each side,
             # then lift through the middle as the pet travels across. Scale
             # both axes together so quiet beats stay calm and strong beats
@@ -451,7 +451,7 @@ def apply_equalizer_dance(cubes: List, phase: float, intensity: float = 0.0, dt:
             side_bounce = cos(sway_phase) * dance_span
             dance_jump = -abs(sin(sway_phase)) * dance_span
             target_y = center + (cube.home_y - center) * stretch + bounce + shake + dance_jump
-            target_x = cube.home_x + side_bounce + sin(shake_phase * 0.83) * cube_shake * 3.0
+            target_x = cube.home_x + side_bounce + sin(shake_phase * 0.83) * cube_shake * 6.0
             spring(cube, target_x, target_y, dt, k=240.0, damping=14.0)
 
 
