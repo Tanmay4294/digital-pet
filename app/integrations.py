@@ -110,10 +110,6 @@ def foreground_covers_monitor(
         if cls in SHELL_WINDOW_CLASSES:
             return False
 
-        title = win32gui.GetWindowText(hwnd)
-        if title == 'Digital Cube Pet':
-            return False
-
         # Do not treat ordinary maximized windows with a titlebar/caption as fullscreen
         style = win32gui.GetWindowLong(hwnd, win32con.GWL_STYLE)
         has_caption = (style & win32con.WS_CAPTION) == win32con.WS_CAPTION
@@ -134,6 +130,33 @@ def is_fullscreen_active() -> bool:
     """
     if sys.platform != 'win32' or win32gui is None or win32api is None:
         return False
+
+
+def eligible_foreground_window() -> Optional[Tuple[int, int, int, int]]:
+    """Return an eligible foreground window rectangle without reading its title."""
+    if sys.platform != 'win32' or win32gui is None or win32api is None:
+        return None
+    try:
+        hwnd = win32gui.GetForegroundWindow()
+        if not hwnd or not win32gui.IsWindowVisible(hwnd) or win32gui.IsIconic(hwnd):
+            return None
+        if win32gui.GetClassName(hwnd) in SHELL_WINDOW_CLASSES:
+            return None
+        style = win32gui.GetWindowLong(hwnd, win32con.GWL_STYLE)
+        if (style & win32con.WS_CAPTION) != win32con.WS_CAPTION or win32gui.IsZoomed(hwnd):
+            return None
+        left, top, right, bottom = win32gui.GetWindowRect(hwnd)
+        if right - left < 250 or bottom - top < 180:
+            return None
+        monitor = win32api.MonitorFromWindow(hwnd, win32con.MONITOR_DEFAULTTONEAREST)
+        work = win32api.GetMonitorInfo(monitor)['Work']
+        # Avoid windows touching the taskbar/work-area boundaries, where a top anchor
+        # could place the pet off-screen or over shell UI.
+        if right <= work[0] or left >= work[2] or bottom <= work[1] or top >= work[3]:
+            return None
+        return left, top, right, bottom
+    except Exception:
+        return None
     try:
         hwnd = win32gui.GetForegroundWindow()
         if not hwnd:

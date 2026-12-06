@@ -76,6 +76,10 @@ class SettingsDialog(QDialog):
         self.chk_music.setChecked(bool(self.settings.get('music_monitoring', True)))
         layout.addWidget(self.chk_music)
 
+        self.chk_edge_anchor = QCheckBox("Sit above active window (edge anchor)")
+        self.chk_edge_anchor.setChecked(bool(self.settings.get('edge_anchor_enabled', False)))
+        layout.addWidget(self.chk_edge_anchor)
+
         # Reminders options
         rem_row = QHBoxLayout()
         rem_opts = self.settings.get('reminders', {})
@@ -160,6 +164,7 @@ class SettingsDialog(QDialog):
             'autostart': bool(self.chk_autostart.isChecked()),
             'typing_monitoring': bool(self.chk_typing.isChecked()),
             'music_monitoring': bool(self.chk_music.isChecked()),
+            'edge_anchor_enabled': bool(self.chk_edge_anchor.isChecked()),
             'deadlines': deadlines,
             'reminders': {
                 'break': bool(self.chk_break.isChecked()),

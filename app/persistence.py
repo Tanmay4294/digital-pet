@@ -34,6 +34,8 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     ],
     'typing_monitoring': True,
     'music_monitoring': True,
+    'coding_elapsed_seconds': 0.0,
+    'edge_anchor_enabled': False,
 }
 
 

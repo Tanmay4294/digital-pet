@@ -1,4 +1,5 @@
 import math
+import random
 import time
 from datetime import datetime
 from typing import Optional, List
@@ -8,6 +9,7 @@ from PySide6.QtCore import Qt, QPoint, QTimer
 from PySide6.QtGui import QPainter, QColor
 
 from app.cubes import make_cubes, Cube
+from app.cubes import SHAPE as PET_SHAPE
 from app.animation import (
     PALETTE,
     spring,
@@ -38,6 +40,7 @@ from app.animation import (
     HEADPHONES_SHAPE,
     apply_ripple,
     apply_equalizer_dance,
+    apply_morph,
 )
 from app.states import State, resolve, default_state_context
 from app.monitor import (
@@ -64,7 +67,9 @@ from app.integrations import (
     DEFAULT_GAME_ALLOWLIST,
     TypingMonitor,
     AudioMonitor,
+    eligible_foreground_window,
 )
+from app.personality import PetStats, level_for_xp
 
 # Mini 5x5 pixel heart shape for click reaction
 HEART_SHAPE = [
@@ -139,11 +144,34 @@ class PetWindow(QWidget):
         self.is_paused = False
 
         # Stats & options restored from persistence
-        self.mood = float(self.settings.get('mood', 80.0))
-        self.hunger = float(self.settings.get('hunger', 10.0))
-        self.energy = float(self.settings.get('energy', 80.0))
-        self.xp = int(self.settings.get('xp', 0))
-        self.level = int(self.settings.get('level', 1))
+        self.stats = PetStats(
+            mood=self.settings.get('mood', 80.0),
+            hunger=self.settings.get('hunger', 10.0),
+            energy=self.settings.get('energy', 80.0),
+            xp=self.settings.get('xp', 0),
+        )
+        self.coding_elapsed_seconds = max(0.0, float(self.settings.get('coding_elapsed_seconds', 0.0)))
+        self.stats_save_elapsed = 0.0
+        self.coding_xp_remainder = self.coding_elapsed_seconds % 60.0
+        self._last_stats_tick = time.monotonic()
+        self._coding_active = False
+        self._level_up_timer = 0.0
+        self.random_event_timer = random.uniform(90.0, 180.0)
+        self.random_event: Optional[str] = None
+        self.random_event_remaining = 0.0
+        self.random_event_phase = 0.0
+        self.random_sleep_phase = 0.0
+        self.foreground_rect: Optional[tuple] = None
+        self.edge_anchor_enabled = bool(self.settings.get('edge_anchor_enabled', False))
+        self.anchor_target: Optional[QPoint] = None
+        self.anchor_climb = False
+        self.anchor_return_pos: Optional[QPoint] = None
+        self._last_anchor_telemetry = 0.0
+        self.mood = self.stats.mood
+        self.hunger = self.stats.hunger
+        self.energy = self.stats.energy
+        self.xp = self.stats.xp
+        self.level = self.stats.level
         self.autostart = bool(self.settings.get('autostart', False))
         self.reminders_enabled = dict(self.settings.get('reminders', {'break': True, 'water': True, 'eyes': True}))
 
@@ -231,6 +259,10 @@ class PetWindow(QWidget):
         self.telemetry_timer.timeout.connect(self.sample_telemetry)
         self.telemetry_timer.start(1000)
 
+        self.stats_timer = QTimer(self)
+        self.stats_timer.timeout.connect(self.save_current_settings)
+        self.stats_timer.start(60000)
+
     def sample_telemetry(self):
         """Samples CPU, RAM, battery, and network metrics without blocking GUI thread."""
         snap = system_snapshot()
@@ -258,6 +290,12 @@ class PetWindow(QWidget):
         self.state_context['online'] = self.network_monitor.online
         self.state_context['typing_rate'] = self.typing_monitor.rate()
         self.state_context['music'] = self.audio_monitor.is_playing
+
+        now = time.monotonic()
+        if self.edge_anchor_enabled and now - self._last_anchor_telemetry >= 1.0:
+            self._last_anchor_telemetry = now
+            self.foreground_rect = eligible_foreground_window()
+            self.update_edge_anchor_target()
 
         # Poll completed downloads (stable file size check)
         self.download_watcher.poll_stable()
@@ -303,6 +341,128 @@ class PetWindow(QWidget):
         proc = active_process_name()
         self.active_app_prop = map_app_prop(proc, self.game_allowlist)
         self.state_context['fullscreen'] = is_fullscreen_active()
+
+    def _sync_stats(self):
+        self.mood, self.hunger = self.stats.mood, self.stats.hunger
+        self.energy, self.xp, self.level = self.stats.energy, self.stats.xp, self.stats.level
+
+    def update_personality(self, dt: float):
+        """Simulate needs and reward active, non-idle coding time."""
+        now = time.monotonic()
+        elapsed = max(0.0, now - self._last_stats_tick)
+        self._last_stats_tick = now
+        self.stats.elapse_minutes(elapsed / 60.0)
+        self.stats_save_elapsed += elapsed
+
+        coding_now = bool(
+            self.active_app_prop == 'laptop'
+            and self.state_context.get('idle_seconds', 0.0) < 60.0
+        )
+        if coding_now:
+            coding_elapsed = min(elapsed, 2.0)
+            self.coding_elapsed_seconds += coding_elapsed
+            self.coding_xp_remainder += coding_elapsed
+            while self.coding_xp_remainder >= 60.0:
+                before = self.stats.level
+                self.stats.add_xp(1)
+                self.coding_xp_remainder -= 60.0
+                if self.stats.level > before:
+                    self.on_level_up()
+        self._coding_active = coding_now
+        self._sync_stats()
+
+        if self._level_up_timer > 0:
+            self._level_up_timer = max(0.0, self._level_up_timer - dt)
+        suppressed = bool(
+            self.state_context.get('dnd')
+            or self.state_context.get('fullscreen')
+            or self.state in (State.CRITICAL_BATTERY, State.CPU_PANIC, State.CHARGING, State.OFFLINE, State.REMINDER)
+            or self.state_context.get('focus')
+            or self.focus_timer.running
+        )
+        if self.random_event_remaining > 0 and not suppressed:
+            self.random_event_remaining = max(0.0, self.random_event_remaining - dt)
+            self.random_event_phase += dt * 3.0
+            if self.random_event == 'standing_sleep':
+                self.random_sleep_phase += dt * 2.0
+            if not self.random_event_remaining:
+                self.random_event = None
+
+        if suppressed:
+            self.random_event_timer = max(self.random_event_timer, 30.0)
+        else:
+            self.random_event_timer -= dt
+            if self.random_event_timer <= 0 and self.random_event is None and self._level_up_timer <= 0:
+                self.start_random_event()
+
+    def on_level_up(self):
+        self._level_up_timer = 2.5
+        set_cubes_color(self.cubes, PALETTE['level_up'])
+        apply_morph(self.cubes, intensity=8.0)
+        for _ in range(18):
+            self.confetti_particles.append(
+                ConfettiParticle(x=self.offset_x + 44.0, y=self.offset_y, color=PALETTE['level_up'])
+            )
+
+    def start_random_event(self):
+        self.random_event = random.choice(('coin', 'butterfly', 'standing_sleep'))
+        self.random_event_remaining = 4.0
+        self.random_event_timer = random.uniform(120.0, 240.0)
+        if self.random_event == 'coin':
+            self.overlay_props.append(OverlayPropParticle([" ## ", "####", " ## "], self.offset_x + 38, self.offset_y - 28, '#ffd05a', lifetime=3.5))
+        elif self.random_event == 'butterfly':
+            self.overlay_props.append(OverlayPropParticle(["# # #", " ### ", "# # #"], self.offset_x + 38, self.offset_y - 30, '#ae76ff', lifetime=3.5))
+        else:
+            self.state_context['random_standing_sleep'] = True
+
+    def update_edge_anchor_target(self):
+        if self.is_dragging:
+            return
+        rect = self.foreground_rect
+        if not self.edge_anchor_enabled or not rect or self.state_context.get('fullscreen'):
+            if self.anchor_target is not None:
+                self.anchor_target = None
+                self.anchor_climb = False
+                self.anchor_return_pos = self.taskbar_fallback_position()
+            elif (not self.edge_anchor_enabled or self.anchor_target is None) and self.anchor_return_pos is None:
+                self.anchor_return_pos = self.taskbar_fallback_position()
+            return
+        left, top, right, _bottom = rect
+        screen = QApplication.screenAt(QPoint((left + right) // 2, top)) or QApplication.primaryScreen()
+        if screen is None:
+            return
+        area = screen.availableGeometry()
+        # Sit over the upper center, leaving both titlebar corner controls clear.
+        target_x = max(area.left(), min((left + right - self.width()) // 2, area.right() - self.width() + 1))
+        target_y = max(area.top(), min(top - self.height() + 22, area.bottom() - self.height() + 1))
+        if self.anchor_target == QPoint(target_x, target_y):
+            return
+        self.anchor_return_pos = None
+        self.anchor_target = QPoint(target_x, target_y)
+        self.anchor_climb = True
+
+    def taskbar_fallback_position(self) -> QPoint:
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen is None:
+            return self.pos()
+        area = screen.availableGeometry()
+        return QPoint(area.left() + 60, area.bottom() - self.height() + 1)
+
+    def advance_edge_anchor(self, dt: float) -> bool:
+        target = self.anchor_target or self.anchor_return_pos
+        if target is None:
+            return False
+        dx, dy = target.x() - self.x(), target.y() - self.y()
+        distance = math.hypot(dx, dy)
+        if distance <= max(2.0, self.speed * dt):
+            self.move(target)
+            self.anchor_target = None
+            self.anchor_return_pos = None
+            self.anchor_climb = False
+            return True
+        step = min(distance, self.speed * dt)
+        self.move(self.x() + round(dx / distance * step), self.y() + round(dy / distance * step))
+        return True
 
     def trigger_overlay_event(self, event_type: str):
         """Plays a short-lived overlay event (download, usb_plug, usb_unplug)."""
@@ -382,15 +542,22 @@ class PetWindow(QWidget):
         if self.is_paused:
             return
 
+        if self.edge_anchor_enabled and (self.anchor_target is not None or self.anchor_return_pos is not None):
+            self.advance_edge_anchor(dt)
+            for c in self.cubes:
+                spring(c, c.home_x, c.home_y, dt)
+            return
+
         screen = self.screen()
         if not screen:
             return
         area = screen.availableGeometry()
 
         next_x = self.x() + round(self.direction * self.speed * dt)
-        if next_x < area.left() or next_x + self.width() > area.right():
+        max_x = area.right() - self.width() + 1
+        if next_x < area.left() or next_x > max_x:
             self.direction *= -1
-            clamped_x = max(area.left(), min(next_x, area.right() - self.width()))
+            clamped_x = max(area.left(), min(next_x, max_x))
             self.move(clamped_x, self.y())
         else:
             self.move(next_x, self.y())
@@ -421,6 +588,7 @@ class PetWindow(QWidget):
         self.z_particles = [z for z in self.z_particles if z.update(dt)]
 
     def update_physics(self, dt: float):
+        self.update_personality(dt)
         # Update click cooldown and reset color if needed
         if self.click_cooldown > 0:
             self.click_cooldown = max(0.0, self.click_cooldown - dt)
@@ -444,6 +612,7 @@ class PetWindow(QWidget):
                 self.overlay_color = None
         elif (
             self.state not in (State.HIDDEN, State.DND, State.CRITICAL_BATTERY, State.CPU_PANIC)
+            and not self.state_context.get('focus')
             and len(self.event_queue) > 0
         ):
             nxt = self.event_queue.pop()
@@ -530,6 +699,10 @@ class PetWindow(QWidget):
                     set_cubes_color(self.cubes, PALETTE['water'])
                 elif r_type == 'eyes':
                     set_cubes_color(self.cubes, PALETTE['eyes'])
+            elif self._level_up_timer > 0:
+                set_cubes_color(self.cubes, PALETTE['level_up'])
+            elif self.mood <= 25:
+                set_cubes_color(self.cubes, '#858b92')
             elif self.focus_timer.running:
                 set_cubes_color(
                     self.cubes,
@@ -555,6 +728,15 @@ class PetWindow(QWidget):
                 spring(c, c.home_x * 0.9 + 4.0, c.home_y * 0.9 + 6.0, dt)
         elif self.state == State.SLEEP:
             self.advance_sleep(dt)
+        elif (
+            self.random_event == 'standing_sleep'
+            and self.state_context.get('random_standing_sleep')
+            and self.random_event_remaining > 0
+            and self.state not in (State.HIDDEN, State.DND, State.CRITICAL_BATTERY, State.CPU_PANIC, State.CHARGING, State.OFFLINE, State.REMINDER)
+            and not self.state_context.get('focus')
+        ):
+            for c in self.cubes:
+                spring(c, c.home_x, c.home_y + 3.0 + 1.5 * math.sin(self.random_sleep_phase), dt)
         elif self.state == State.TYPING:
             apply_ripple(self.cubes, self.music_phase, speed=self.state_context.get('typing_rate', 0.0), dt=dt)
         elif self.state == State.MUSIC:
@@ -657,6 +839,9 @@ class PetWindow(QWidget):
             if self.is_dragging:
                 # Drag end: trigger landing squash bounce
                 self.is_dragging = False
+                if self.edge_anchor_enabled:
+                    self.foreground_rect = eligible_foreground_window()
+                    self.update_edge_anchor_target()
                 color = PALETTE['sleep'] if self.state == State.SLEEP else PALETTE['walk']
                 set_cubes_color(self.cubes, color)
                 for c in self.cubes:
@@ -704,11 +889,15 @@ class PetWindow(QWidget):
 
     def feed_pet(self):
         """Feed action handler (wired to feeding bounce/reaction)."""
+        self.stats.feed()
+        self._sync_stats()
         apply_jump(self.cubes, impulse_y=-60.0)
         self.heart = HeartParticle(x=self.offset_x + 35.0, y=self.offset_y - 25.0)
 
     def play_with_pet(self):
         """Play action handler (wired to jump and heart reaction)."""
+        self.stats.play()
+        self._sync_stats()
         self.on_pet_clicked()
 
     def start_focus(self):
@@ -751,6 +940,8 @@ class PetWindow(QWidget):
 
     def save_current_settings(self):
         """Persists current preferences and stats atomically to AppData."""
+        if hasattr(self, 'stats'):
+            self._sync_stats()
         data = {
             'pet_size': self.pet_size,
             'speed': self.base_speed,
@@ -766,6 +957,8 @@ class PetWindow(QWidget):
             'game_allowlist': sorted(self.game_allowlist),
             'typing_monitoring': bool(self.typing_monitor.enabled),
             'music_monitoring': bool(self.audio_monitor.enabled),
+            'coding_elapsed_seconds': self.coding_elapsed_seconds,
+            'edge_anchor_enabled': self.edge_anchor_enabled,
         }
         save_settings(data, path=self.settings_path)
 
@@ -783,6 +976,7 @@ class PetWindow(QWidget):
             'reminders': dict(self.reminders_enabled),
             'typing_monitoring': bool(self.typing_monitor.enabled),
             'music_monitoring': bool(self.audio_monitor.enabled),
+            'edge_anchor_enabled': self.edge_anchor_enabled,
         }
         dlg = SettingsDialog(self, snapshot)
         if dlg.exec():
@@ -794,6 +988,13 @@ class PetWindow(QWidget):
             self.reminders_enabled = updated['reminders']
             self.typing_monitor.set_enabled(updated['typing_monitoring'])
             self.audio_monitor.set_enabled(updated['music_monitoring'])
+            self.edge_anchor_enabled = bool(updated['edge_anchor_enabled'])
+            if not self.edge_anchor_enabled:
+                self.anchor_target = None
+                self.anchor_return_pos = self.taskbar_fallback_position()
+            else:
+                self.foreground_rect = eligible_foreground_window()
+                self.update_edge_anchor_target()
             if updated['autostart'] != self.autostart:
                 self.autostart = updated['autostart']
                 try:
@@ -808,6 +1009,7 @@ class PetWindow(QWidget):
             self.set_dnd(snapshot['dnd'])
             self.typing_monitor.set_enabled(snapshot['typing_monitoring'])
             self.audio_monitor.set_enabled(snapshot['music_monitoring'])
+            self.edge_anchor_enabled = bool(snapshot['edge_anchor_enabled'])
 
     def toggle_pause(self):
         """Pauses or resumes pet autonomous movement."""
@@ -991,7 +1193,11 @@ class PetWindow(QWidget):
         offset_y = self.offset_y
         ram_burden_color = QColor(PALETTE['ram'])
 
-        for c in self.cubes:
+        visible_cubes = self.cubes
+        if self.hunger >= 70:
+            # Omit central belly cubes to show hunger without changing the grid model.
+            visible_cubes = [c for c in self.cubes if not (32 <= c.home_x <= 56 and 27 <= c.home_y <= 45)]
+        for c in visible_cubes:
             # RAM burden: top cubes rendered with orange burden color
             if self.is_ram_burden and c.home_y <= 9.0:
                 color = ram_burden_color
@@ -1005,6 +1211,20 @@ class PetWindow(QWidget):
                 cube_size,
                 color
             )
+
+        # Happy mood gets brief procedural cube sparkles.
+        if self.mood >= 75 and self.state not in (State.DND, State.HIDDEN, State.SLEEP):
+            sparkle_color = QColor('#fff2a6')
+            sparkle_phase = self.music_phase * 1.7
+            for i, (sx, sy) in enumerate(((22, -9), (67, -15), (100, 7), (8, 19))):
+                if math.sin(sparkle_phase + i * 1.8) > 0.45:
+                    painter.fillRect(int(self.offset_x + sx), int(self.offset_y + sy), 3, 3, sparkle_color)
+
+        # Small level marker remains within the pet's own window bounds.
+        if self.level > 1:
+            level_color = QColor(PALETTE['level_up'] if self._level_up_timer > 0 else '#ffffff')
+            for i in range(min(self.level, 6)):
+                painter.fillRect(8 + i * 5, 8, 3, 3, level_color)
 
     def closeEvent(self, event):
         try:

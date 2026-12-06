@@ -295,6 +295,13 @@ def apply_dissolve(cubes: List, intensity: float = 5.0):
         c.vx += (random.random() * 2 - 1) * intensity * 35.0
         c.vy += (random.random() * 2 - 1) * intensity * 35.0
 
+def apply_morph(cubes: List, intensity: float = 8.0):
+    """Small procedural shape impulse used for level-up celebrations."""
+    for index, cube in enumerate(cubes):
+        sign = -1.0 if index % 2 else 1.0
+        cube.vx += sign * intensity * 0.35
+        cube.vy -= intensity * (0.5 + 0.5 * ((index % 3) / 2.0))
+
 def apply_wave(cubes: List, amplitude: float = 12.0):
     """
     Applies a sequential vertical wave velocity across the cubes.
