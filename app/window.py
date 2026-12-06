@@ -150,6 +150,9 @@ class PetWindow(QWidget):
             energy=self.settings.get('energy', 80.0),
             xp=self.settings.get('xp', 0),
         )
+        saved_level = max(1, int(self.settings.get('level', self.stats.level)))
+        if self.stats.level < saved_level:
+            self.stats.xp = max(self.stats.xp, (saved_level - 1) ** 2 * 100)
         self.coding_elapsed_seconds = max(0.0, float(self.settings.get('coding_elapsed_seconds', 0.0)))
         self.stats_save_elapsed = 0.0
         self.coding_xp_remainder = self.coding_elapsed_seconds % 60.0
@@ -346,6 +349,17 @@ class PetWindow(QWidget):
         self.mood, self.hunger = self.stats.mood, self.stats.hunger
         self.energy, self.xp, self.level = self.stats.energy, self.stats.xp, self.stats.level
 
+    def _capture_legacy_stat_fields(self):
+        """Keep public legacy stat attributes writable while using PetStats internally."""
+        if not hasattr(self, 'stats'):
+            return
+        self.stats.mood = max(0.0, min(100.0, float(self.mood)))
+        self.stats.hunger = max(0.0, min(100.0, float(self.hunger)))
+        self.stats.energy = max(0.0, min(100.0, float(self.energy)))
+        self.stats.xp = max(0, int(self.xp))
+        if int(self.level) > self.stats.level:
+            self.stats.xp = max(self.stats.xp, (int(self.level) - 1) ** 2 * 100)
+
     def update_personality(self, dt: float):
         """Simulate needs and reward active, non-idle coding time."""
         now = time.monotonic()
@@ -409,9 +423,9 @@ class PetWindow(QWidget):
         self.random_event_remaining = 4.0
         self.random_event_timer = random.uniform(120.0, 240.0)
         if self.random_event == 'coin':
-            self.overlay_props.append(OverlayPropParticle([" ## ", "####", " ## "], self.offset_x + 38, self.offset_y - 28, '#ffd05a', lifetime=3.5))
+            self.overlay_props.append(OverlayPropParticle([" ## ", "####", " ## "], self.offset_x + 38, self.offset_y - 28, PALETTE['coin'], lifetime=3.5))
         elif self.random_event == 'butterfly':
-            self.overlay_props.append(OverlayPropParticle(["# # #", " ### ", "# # #"], self.offset_x + 38, self.offset_y - 30, '#ae76ff', lifetime=3.5))
+            self.overlay_props.append(OverlayPropParticle(["# # #", " ### ", "# # #"], self.offset_x + 38, self.offset_y - 30, PALETTE['butterfly'], lifetime=3.5))
         else:
             self.state_context['random_standing_sleep'] = True
 
@@ -636,7 +650,7 @@ class PetWindow(QWidget):
             apply_jump(self.cubes, impulse_y=-95.0)
             for _ in range(16):
                 self.confetti_particles.append(
-                    ConfettiParticle(x=self.offset_x + 44.0, y=self.offset_y, color='#ffd05a')
+                    ConfettiParticle(x=self.offset_x + 44.0, y=self.offset_y, color=PALETTE['level_up'])
                 )
             self.focus_timer.start_break()
             self.state_context['focus'] = True
@@ -644,7 +658,7 @@ class PetWindow(QWidget):
             apply_jump(self.cubes, impulse_y=-75.0)
             for _ in range(12):
                 self.confetti_particles.append(
-                    ConfettiParticle(x=self.offset_x + 44.0, y=self.offset_y, color='#39e879')
+                    ConfettiParticle(x=self.offset_x + 44.0, y=self.offset_y, color=PALETTE['focus_break_color'])
                 )
             self.state_context['focus'] = False
 
@@ -666,13 +680,13 @@ class PetWindow(QWidget):
         # Determine visual color based on state, click, and telemetry
         if not self.is_dragging and self.click_cooldown <= 0:
             if self.state == State.DND:
-                set_cubes_color(self.cubes, '#7f8c9a')
+                set_cubes_color(self.cubes, PALETTE['gray'])
             elif self.overlay_cooldown > 0 and self.overlay_color:
                 set_cubes_color(self.cubes, self.overlay_color)
             elif self.state == State.SLEEP:
                 set_cubes_color(self.cubes, PALETTE['sleep'])
             elif self.state == State.CRITICAL_BATTERY:
-                flash_color = '#ff273c' if math.sin(self.flash_phase) > 0 else '#7a0c18'
+                flash_color = PALETTE['battery_critical_visual'] if math.sin(self.flash_phase) > 0 else PALETTE['flash_red_dark']
                 set_cubes_color(self.cubes, flash_color)
             elif self.is_cpu_panic or self.state == State.CPU_PANIC:
                 set_cubes_color(self.cubes, PALETTE['cpu_panic'])
@@ -680,14 +694,14 @@ class PetWindow(QWidget):
                     apply_scatter(self.cubes, intensity=3.0)
             elif self.state == State.CHARGING:
                 if self.power_mode == 'full_gold':
-                    gold_color = '#ffd05a' if math.sin(self.flash_phase * 0.6) > 0 else '#ffe999'
+                    gold_color = PALETTE['level_up'] if math.sin(self.flash_phase * 0.6) > 0 else PALETTE['full_gold_light']
                     set_cubes_color(self.cubes, gold_color)
                 else:
                     set_cubes_color(self.cubes, self.power_color)
             elif self.state == State.OFFLINE:
                 set_cubes_color(self.cubes, PALETTE['offline'])
             elif self.state == State.TYPING:
-                set_cubes_color(self.cubes, '#16e0ff')
+                set_cubes_color(self.cubes, PALETTE['typing'])
             elif self.state == State.MUSIC:
                 # Session presence drives the dance; no audio amplitude is measured.
                 pass
@@ -702,11 +716,11 @@ class PetWindow(QWidget):
             elif self._level_up_timer > 0:
                 set_cubes_color(self.cubes, PALETTE['level_up'])
             elif self.mood <= 25:
-                set_cubes_color(self.cubes, '#858b92')
+                set_cubes_color(self.cubes, PALETTE['bored'])
             elif self.focus_timer.running:
                 set_cubes_color(
                     self.cubes,
-                    PALETTE['focus'] if self.focus_timer.mode == 'focus' else '#39e879'
+                    PALETTE['focus'] if self.focus_timer.mode == 'focus' else PALETTE['focus_break_color']
                 )
             elif self.power_mode == 'cube_shed':
                 set_cubes_color(self.cubes, self.power_color)
@@ -941,6 +955,7 @@ class PetWindow(QWidget):
     def save_current_settings(self):
         """Persists current preferences and stats atomically to AppData."""
         if hasattr(self, 'stats'):
+            self._capture_legacy_stat_fields()
             self._sync_stats()
         data = {
             'pet_size': self.pet_size,
@@ -1123,7 +1138,7 @@ class PetWindow(QWidget):
         if self.focus_timer.running or (0 < self.focus_timer.seconds_left() < self.focus_timer.total_duration):
             ring_slots = 24
             lit_slots = math.ceil(ring_slots * self.focus_timer.progress())
-            ring_color = QColor(PALETTE['focus'] if self.focus_timer.mode == 'focus' else '#39e879')
+            ring_color = QColor(PALETTE['focus'] if self.focus_timer.mode == 'focus' else PALETTE['focus_break_color'])
             cx = self.offset_x + 48
             cy = self.offset_y + 28
             radius = 48.0
@@ -1172,9 +1187,9 @@ class PetWindow(QWidget):
         # Draw active foreground app prop (laptop, globe, headphones)
         if self.active_app_prop and self.state not in (State.HIDDEN, State.DND, State.SLEEP, State.OFFLINE, State.REMINDER):
             prop_map = {
-                'laptop': (LAPTOP_SHAPE, '#369cf5'),
-                'globe': (GLOBE_SHAPE, '#16e0ff'),
-                'headphones': (HEADPHONES_SHAPE, '#ae76ff'),
+                'laptop': (LAPTOP_SHAPE, PALETTE['app_laptop']),
+                'globe': (GLOBE_SHAPE, PALETTE['app_globe']),
+                'headphones': (HEADPHONES_SHAPE, PALETTE['app_headphones']),
             }
             if self.active_app_prop in prop_map:
                 a_shape, a_hex = prop_map[self.active_app_prop]
@@ -1214,7 +1229,7 @@ class PetWindow(QWidget):
 
         # Happy mood gets brief procedural cube sparkles.
         if self.mood >= 75 and self.state not in (State.DND, State.HIDDEN, State.SLEEP):
-            sparkle_color = QColor('#fff2a6')
+            sparkle_color = QColor(PALETTE['sparkle'])
             sparkle_phase = self.music_phase * 1.7
             for i, (sx, sy) in enumerate(((22, -9), (67, -15), (100, 7), (8, 19))):
                 if math.sin(sparkle_phase + i * 1.8) > 0.45:
@@ -1222,7 +1237,7 @@ class PetWindow(QWidget):
 
         # Small level marker remains within the pet's own window bounds.
         if self.level > 1:
-            level_color = QColor(PALETTE['level_up'] if self._level_up_timer > 0 else '#ffffff')
+            level_color = QColor(PALETTE['level_up'] if self._level_up_timer > 0 else PALETTE['white'])
             for i in range(min(self.level, 6)):
                 painter.fillRect(8 + i * 5, 8, 3, 3, level_color)
 

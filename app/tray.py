@@ -5,6 +5,7 @@ from pathlib import Path
 from PySide6.QtWidgets import QSystemTrayIcon, QMenu, QApplication
 from PySide6.QtGui import QIcon, QPixmap, QPainter, QColor
 from PySide6.QtCore import Qt
+from app.animation import PALETTE
 
 if sys.platform == 'win32':
     import winreg
@@ -66,7 +67,12 @@ def is_autostart_enabled(run_key: str = RUN_KEY, value_name: str = AUTOSTART_VAL
 
 def get_tray_icon() -> QIcon:
     """Returns application icon, loading assets/icon.png or generating dynamic fallback."""
-    icon_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'assets', 'icon.png')
+    bundle_root = getattr(sys, '_MEIPASS', os.path.dirname(os.path.dirname(__file__)))
+    candidates = (
+        os.path.join(bundle_root, 'assets', 'icon.png'),
+        os.path.join(bundle_root, '_internal', 'assets', 'icon.png'),
+    )
+    icon_path = next((path for path in candidates if os.path.exists(path)), candidates[0])
     if os.path.exists(icon_path):
         return QIcon(icon_path)
 
@@ -74,7 +80,7 @@ def get_tray_icon() -> QIcon:
     pix = QPixmap(32, 32)
     pix.fill(Qt.transparent)
     p = QPainter(pix)
-    p.fillRect(4, 4, 24, 24, QColor('#20d6c7'))
+    p.fillRect(4, 4, 24, 24, QColor(PALETTE['tray_foreground']))
     p.end()
     return QIcon(pix)
 

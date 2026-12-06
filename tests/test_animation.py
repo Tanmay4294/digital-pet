@@ -1,6 +1,6 @@
 import pytest
 from app.cubes import Cube
-from app.animation import spring, apply_squash, apply_jump, set_cubes_color, PALETTE
+from app.animation import spring, apply_squash, apply_jump, set_cubes_color, PALETTE, EFFECTS, apply_effect, effect_state
 
 def test_spring_convergence():
     c = Cube(home_x=0.0, home_y=0.0, x=0.0, y=0.0)
@@ -35,3 +35,21 @@ def test_set_cubes_color():
     set_cubes_color(cubes, PALETTE['click'])
     for c in cubes:
         assert c.color == PALETTE['click']
+
+def test_all_named_effects_are_dispatchable():
+    for name in EFFECTS:
+        cubes = [Cube(0.0, 0.0, 0.0, 0.0), Cube(9.0, 9.0, 9.0, 9.0)]
+        apply_effect(name, cubes, phase=0.5, intensity=2.0, dt=0.016)
+        assert len(cubes) == 2
+    from app.animation import PROPS
+    assert len(PROPS) == 15
+
+def test_effect_dispatch_rejects_unknown_name():
+    with pytest.raises(ValueError):
+        apply_effect('unknown', [])
+
+def test_effect_state_is_composable():
+    cubes = [Cube(0.0, 0.0, 0.0, 0.0)]
+    callback = effect_state('burst', cubes, intensity=2.0)
+    callback()
+    assert cubes[0].vx == 0.0  # One cube is its own center; callback ran safely.

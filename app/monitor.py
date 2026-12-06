@@ -5,6 +5,7 @@ import threading
 from ctypes import wintypes
 from typing import Dict, Any, Optional, Tuple
 import psutil
+from app.animation import PALETTE
 
 # Prime the first cpu reading as per blueprint specification
 psutil.cpu_percent(interval=None)
@@ -96,16 +97,16 @@ def battery_visual(percent: Optional[float], plugged: bool) -> Tuple[str, str]:
     Modes: 'normal', 'charging_fill', 'full_gold', 'critical_flash', 'cube_shed'.
     """
     if percent is None:
-        return ('normal', '#20d6c7')
+        return ('normal', PALETTE['walk'])
     if plugged:
         if percent >= 100:
-            return ('full_gold', '#ffd05a')
-        return ('charging_fill', '#35df70')
+            return ('full_gold', PALETTE['level_up'])
+        return ('charging_fill', PALETTE['charging_visual'])
     if percent < 5:
-        return ('critical_flash', '#ff273c')
+        return ('critical_flash', PALETTE['battery_critical_visual'])
     if percent < 20:
-        return ('cube_shed', '#ed3447')
-    return ('normal', '#20d6c7')
+        return ('cube_shed', PALETTE['battery_shed_visual'])
+    return ('normal', PALETTE['walk'])
 
 
 def is_online(host: str = '1.1.1.1', port: int = 443, timeout: float = 1.0) -> bool:

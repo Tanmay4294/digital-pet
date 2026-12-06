@@ -1,6 +1,7 @@
 import time
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
+from app.animation import PALETTE
 
 
 class Reminders:
@@ -137,12 +138,12 @@ def deadline_status(iso_date: str, now_dt: Optional[datetime] = None) -> Tuple[s
     """
     days = deadline_days(iso_date, now_dt=now_dt)
     if days < 0:
-        return ('past_due', '#ff304f', days)
+        return ('past_due', PALETTE['cpu_panic'], days)
     if days == 0:
-        return ('today', '#ff304f', 0)
+        return ('today', PALETTE['cpu_panic'], 0)
     if days <= 3:
-        return ('soon', '#ff7043', days)
-    return ('upcoming', '#ffa726', days)
+        return ('soon', PALETTE['deadline_urgent'], days)
+    return ('upcoming', PALETTE['deadline_upcoming'], days)
 
 
 def time_palette(hour: int) -> str:
@@ -150,12 +151,12 @@ def time_palette(hour: int) -> str:
     Returns the circadian base hex color for the given local hour (0..23).
     """
     if 6 <= hour < 12:
-        return '#56e6b4'  # morning yellow-teal
+        return PALETTE['morning']
     if 12 <= hour < 18:
-        return '#20d6c7'  # afternoon teal
+        return PALETTE['walk']
     if 18 <= hour < 22:
-        return '#a46cdd'  # evening purple
-    return '#3d6b9c'      # night blue
+        return PALETTE['evening']
+    return PALETTE['night_deep']
 
 
 def is_late_night(hour: int) -> bool:

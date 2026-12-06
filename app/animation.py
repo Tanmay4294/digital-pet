@@ -1,4 +1,5 @@
-from math import exp, sin
+from math import cos, exp, pi, sin
+import random
 from typing import List, Optional
 
 # Phase 7 Palette centralized reference
@@ -12,7 +13,10 @@ PALETTE = {
     'cpu_panic': '#ff304f',
     'ram': '#f28a34',
     'low_battery': '#ef3340',
+    'battery_critical_visual': '#ff273c',
+    'battery_shed_visual': '#ed3447',
     'charging': '#39e879',
+    'charging_visual': '#35df70',
     'offline': '#728ca6',
     'download': '#16e0ff',
     'usb': '#ae76ff',
@@ -22,8 +26,37 @@ PALETTE = {
     'focus': '#2558b9',
     'night': '#5864a8',
     'deadline': '#ff7043',
-    'level_up': '#ffd05a'
+    'level_up': '#ffd05a',
+    'morning': '#56e6b4',
+    'evening': '#a46cdd',
+    'night_deep': '#3d6b9c',
+    'deadline_urgent': '#ff7043',
+    'deadline_upcoming': '#ffa726',
+    'offline_question': '#ffffff',
+    'typing': '#16e0ff',
+    'bored': '#858b92',
+    'sparkle': '#fff2a6',
+    'gray': '#7f8c9a',
+    'flash_red_dark': '#7a0c18',
+    'full_gold_light': '#ffe999',
+    'rainbow_purple': '#a46cdd',
+    'particle_star': '#a8b5ff',
+    'particle_shed': '#ed3447',
+    'particle_charge': '#35df70',
+    'focus_break': '#39e879',
+    'app_laptop': '#369cf5',
+    'app_globe': '#16e0ff',
+    'app_headphones': '#ae76ff',
+    'tray_background': '#17252d',
+    'tray_foreground': '#20d6c7',
+    'coin': '#ffd05a',
+    'butterfly': '#ae76ff',
+    'focus_break_color': '#39e879',
+    'white': '#ffffff'
 }
+
+EFFECTS = ('wave', 'scatter', 'fall', 'assemble', 'dissolve', 'ripple', 'orbit', 'rain', 'burst', 'morph')
+PROPS = ('heart', 'zzz', 'laptop', 'headphones', 'globe', 'moon', 'battery', 'lightning', 'usb', 'parcel', 'water_drop', 'eye', 'deadline_sign', 'coin', 'butterfly')
 
 def spring(cube, target_x: float, target_y: float, dt: float, k: float = 75.0, damping: float = 14.0):
     """
@@ -144,7 +177,7 @@ HEADPHONES_SHAPE = [
 
 class FallingStarParticle:
     """Late-night falling star particle."""
-    def __init__(self, x: float, y: float, color: str = '#a8b5ff'):
+    def __init__(self, x: float, y: float, color: str = PALETTE['particle_star']):
         self.x = x
         self.y = y
         self.color = color
@@ -176,7 +209,7 @@ class ZParticle:
 
 class ShedParticle:
     """Falling red cube particle for low-battery shedding (<20%)."""
-    def __init__(self, x: float, y: float, color: str = '#ed3447'):
+    def __init__(self, x: float, y: float, color: str = PALETTE['particle_shed']):
         import random
         self.x = x
         self.y = y
@@ -197,7 +230,7 @@ class ShedParticle:
 
 class LightningParticle:
     """Floating lightning bolt particle shown once on charging start."""
-    def __init__(self, x: float, y: float, color: str = '#35df70'):
+    def __init__(self, x: float, y: float, color: str = PALETTE['particle_charge']):
         self.x = x
         self.y = y
         self.color = color
@@ -213,7 +246,7 @@ class LightningParticle:
 
 class ConfettiParticle:
     """Bursting confetti / splash cube particle for downloads, water, and celebrations."""
-    def __init__(self, x: float, y: float, color: str = '#16e0ff'):
+    def __init__(self, x: float, y: float, color: str = PALETTE['download']):
         import random
         self.x = x
         self.y = y
@@ -302,6 +335,36 @@ def apply_morph(cubes: List, intensity: float = 8.0):
         cube.vx += sign * intensity * 0.35
         cube.vy -= intensity * (0.5 + 0.5 * ((index % 3) / 2.0))
 
+def apply_fall(cubes: List, intensity: float = 8.0):
+    """Drop cubes downward with a small deterministic horizontal sway."""
+    for index, cube in enumerate(cubes):
+        cube.vy += intensity * (1.0 + (index % 4) * 0.12)
+        cube.vx += sin(index * 0.7) * intensity * 0.18
+
+def apply_orbit(cubes: List, phase: float, radius: float = 8.0, dt: float = 0.016):
+    """Spring cubes around their home points on a phase-offset orbit."""
+    for index, cube in enumerate(cubes):
+        angle = phase + 2.0 * pi * index / max(1, len(cubes))
+        spring(cube, cube.home_x + cos(angle) * radius, cube.home_y + sin(angle) * radius, dt)
+
+def apply_rain(cubes: List, intensity: float = 8.0):
+    """Apply downward rain velocity with bounded horizontal drift."""
+    for index, cube in enumerate(cubes):
+        cube.vy += intensity * (1.0 + (index % 3) * 0.15)
+        cube.vx += sin(index) * intensity * 0.12
+
+def apply_burst(cubes: List, intensity: float = 8.0):
+    """Burst cubes radially away from the grid center."""
+    if not cubes:
+        return
+    cx = sum(c.home_x for c in cubes) / len(cubes)
+    cy = sum(c.home_y for c in cubes) / len(cubes)
+    for cube in cubes:
+        dx, dy = cube.home_x - cx, cube.home_y - cy
+        length = max(1.0, (dx * dx + dy * dy) ** 0.5)
+        cube.vx += dx / length * intensity * 5.0
+        cube.vy += dy / length * intensity * 5.0
+
 def apply_wave(cubes: List, amplitude: float = 12.0):
     """
     Applies a sequential vertical wave velocity across the cubes.
@@ -309,14 +372,7 @@ def apply_wave(cubes: List, amplitude: float = 12.0):
     for i, c in enumerate(cubes):
         c.vy -= amplitude * (1.0 + 0.3 * sin(i * 0.5)) * 5.0
 
-RAINBOW_PALETTE = [
-    '#ff304f',
-    '#f28a34',
-    '#ffd05a',
-    '#39e879',
-    '#16e0ff',
-    '#a46cdd',
-]
+RAINBOW_PALETTE = [PALETTE['cpu_panic'], PALETTE['ram'], PALETTE['level_up'], PALETTE['charging'], PALETTE['download'], PALETTE['rainbow_purple']]
 
 
 def apply_ripple(cubes: List, phase: float, speed: float = 1.0, dt: float = 0.016):
@@ -339,6 +395,34 @@ def apply_equalizer_dance(cubes: List, phase: float, dt: float = 0.016):
         c.color = RAINBOW_PALETTE[col]
         bounce = 4.0 * abs(sin(phase + col * 0.7))
         spring(c, c.home_x, c.home_y - bounce, dt)
+
+
+def apply_effect(name: str, cubes: List, *, phase: float = 0.0, intensity: float = 8.0, speed: float = 1.0, dt: float = 0.016):
+    """Apply one of the ten reusable cube-grid effects by name."""
+    effects = {
+        'wave': lambda: apply_wave(cubes, amplitude=intensity),
+        'scatter': lambda: apply_scatter(cubes, intensity=intensity),
+        'fall': lambda: apply_fall(cubes, intensity=intensity),
+        'assemble': lambda: apply_assemble(cubes, spread=intensity),
+        'dissolve': lambda: apply_dissolve(cubes, intensity=intensity),
+        'ripple': lambda: apply_ripple(cubes, phase, speed=speed, dt=dt),
+        'orbit': lambda: apply_orbit(cubes, phase, radius=intensity, dt=dt),
+        'rain': lambda: apply_rain(cubes, intensity=intensity),
+        'burst': lambda: apply_burst(cubes, intensity=intensity),
+        'morph': lambda: apply_morph(cubes, intensity=intensity),
+    }
+    try:
+        action = effects[name]
+    except KeyError as exc:
+        raise ValueError(f"Unknown effect {name!r}; expected one of {EFFECTS}") from exc
+    action()
+
+
+def effect_state(name: str, cubes: List, *, phase: float = 0.0, intensity: float = 8.0, speed: float = 1.0, dt: float = 0.016):
+    """Return a reusable effect callback for composing an animation sequence."""
+    if name not in EFFECTS:
+        raise ValueError(f"Unknown effect {name!r}; expected one of {EFFECTS}")
+    return lambda: apply_effect(name, cubes, phase=phase, intensity=intensity, speed=speed, dt=dt)
 
 
 def set_cubes_color(cubes: List, color: str):
