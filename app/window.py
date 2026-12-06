@@ -42,6 +42,7 @@ from app.animation import (
     apply_morph,
     SpeechBubble,
     apply_idle_face,
+    set_equalizer_colors,
 )
 from app.states import State, resolve, default_state_context
 from app.monitor import (
@@ -914,6 +915,8 @@ class PetWindow(QWidget):
                 cube.y = cube.home_y + math.cos(phase * 1.13) * amplitude
                 cube.vx = 0.0
                 cube.vy = 0.0
+        elif self.audio_monitor.is_playing and self.state != State.HIDDEN:
+            apply_equalizer_dance(self.cubes, self.music_phase, intensity=music_level, dt=dt)
         elif self.landing_elapsed < self.landing_duration:
             self.landing_elapsed = min(self.landing_duration, self.landing_elapsed + dt)
             min_y = min((c.home_y for c in self.cubes), default=0.0)
@@ -984,6 +987,10 @@ class PetWindow(QWidget):
             # Idle spring settling to home coordinates
             for c in self.cubes:
                 spring(c, c.home_x, c.home_y, dt)
+
+        # Audio color remains the final visual layer over battery and other color states.
+        if self.audio_monitor.is_playing and not self.is_dragging and self.state != State.HIDDEN:
+            set_equalizer_colors(self.cubes)
 
     def tick(self):
         now = time.monotonic()

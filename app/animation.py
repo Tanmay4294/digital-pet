@@ -418,11 +418,18 @@ def apply_equalizer_dance(cubes: List, phase: float, intensity: float = 0.0, dt:
     Applies rainbow equalizer colors and a bounce scaled by live loopback RMS intensity.
     """
     strength = max(0.0, min(1.0, float(intensity)))
+    set_equalizer_colors(cubes)
+    for c in cubes:
+        col = int(c.home_x // 9) % len(RAINBOW_PALETTE)
+        bounce = (3.0 + 18.0 * strength) * abs(sin(phase + col * 0.7))
+        spring(c, c.home_x, c.home_y - bounce, dt)
+
+
+def set_equalizer_colors(cubes: List):
+    """Set each cube to its rainbow column color without changing its position."""
     for c in cubes:
         col = int(c.home_x // 9) % len(RAINBOW_PALETTE)
         c.color = RAINBOW_PALETTE[col]
-        bounce = (3.0 + 18.0 * strength) * abs(sin(phase + col * 0.7))
-        spring(c, c.home_x, c.home_y - bounce, dt)
 
 
 def apply_effect(name: str, cubes: List, *, phase: float = 0.0, intensity: float = 8.0, speed: float = 1.0, dt: float = 0.016):

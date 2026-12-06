@@ -4,7 +4,8 @@ from PySide6.QtCore import QPoint, Qt, QPointF
 from PySide6.QtGui import QContextMenuEvent
 from app.monitor import system_snapshot, CpuHysteresis
 from app.window import PetWindow
-from app.animation import PALETTE, apply_scatter
+from app.animation import PALETTE, RAINBOW_PALETTE, apply_scatter
+from app.states import State
 
 @pytest.fixture(scope="session")
 def qapp():
@@ -90,6 +91,36 @@ def test_context_menu_actions(qapp):
     assert window.cubes[0].color == PALETTE['click']
     assert len(window.hearts) == 20
 
+    window.close()
+
+
+def test_music_rainbow_overrides_other_colors_and_resets_on_stop(qapp, tmp_path):
+    class AudioProbe:
+        is_playing = True
+        level = 0.65
+        enabled = True
+
+        def stop(self):
+            pass
+
+    window = PetWindow(settings_path=tmp_path / 'settings.json')
+    window.audio_monitor.stop()
+    audio_probe = AudioProbe()
+    window.audio_monitor = audio_probe
+    window.state = State.CHARGING
+    window.power_color = PALETTE['charging']
+    window.is_paused = True
+    window.landing_elapsed = window.landing_duration
+
+    window.update_physics(dt=0.016)
+    assert all(
+        cube.color == RAINBOW_PALETTE[int(cube.home_x // 9) % len(RAINBOW_PALETTE)]
+        for cube in window.cubes
+    )
+
+    audio_probe.is_playing = False
+    window.update_physics(dt=0.016)
+    assert all(cube.color == window.power_color for cube in window.cubes)
     window.close()
 
 def test_growth_rebuild_adds_cubes_and_stays_on_screen(qapp):

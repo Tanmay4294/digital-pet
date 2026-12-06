@@ -366,7 +366,7 @@ class AudioMonitor:
                         if level >= 0.025:
                             self._last_audio_time = now
                         self._level = max(level, self._level * 0.82)
-                        self._active = now - self._last_audio_time < 0.45
+                        self._active = now - self._last_audio_time < 0.15
                     else:
                         # Session presence remains a visible fallback if loopback cannot open.
                         self._level = 0.35 if cnt > 0 else 0.0
