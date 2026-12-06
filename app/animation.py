@@ -441,7 +441,7 @@ def apply_equalizer_dance(cubes: List, phase: float, intensity: float = 0.0, dt:
             # both axes together so quiet beats stay calm and strong beats
             # produce a broader, higher jump.
             sway_phase = phase * 0.65 if dance_phase is None else dance_phase
-            dance_scale = 0.08 + 1.5 * beat_strength
+            dance_scale = 1.45 * beat_strength ** 1.5
             dance_span = (12.0 + 2.0 * strength) * dance_scale
             side_bounce = cos(sway_phase) * dance_span
             dance_jump = -abs(sin(sway_phase)) * (15.0 + 2.0 * strength) * dance_scale
