@@ -112,7 +112,7 @@ def test_startup_greeting_and_speech_bubble(qapp):
     assert window.startup_greeting_shown
     window.close()
 
-def test_context_menu_does_not_draw_extra_panel_over_pet(qapp, monkeypatch):
+def test_context_menu_is_dark_and_does_not_draw_extra_panel(qapp, monkeypatch):
     from PySide6.QtGui import QContextMenuEvent
     window = PetWindow()
     captured = {}
@@ -133,7 +133,7 @@ def test_context_menu_does_not_draw_extra_panel_over_pet(qapp, monkeypatch):
     monkeypatch.setattr('app.window.QMenu', MenuProbe)
     event = QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(10, 10), QPoint(20, 20))
     window.contextMenuEvent(event)
-    assert '#ffffff' in captured['style']
+    assert '#101010' in captured['style']
     assert not captured['overlay_exists']
     window.close()
 

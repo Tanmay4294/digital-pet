@@ -994,10 +994,10 @@ class PetWindow(QWidget):
     def contextMenuEvent(self, event):
         menu = QMenu(self)
         menu.setStyleSheet(
-            'QMenu { background: #ffffff; border: 3px solid #20d6c7; padding: 6px; }'
-            'QMenu::item { color: #17333b; padding: 7px 24px; }'
-            'QMenu::item:selected { background: #d9fbf5; }'
-            'QMenu::separator { height: 2px; background: #b9e9e1; margin: 4px 8px; }'
+            'QMenu { background: #101010; border: 1px solid #444; padding: 6px; }'
+            'QMenu::item { background: transparent; color: #f2f2f2; padding: 7px 24px; }'
+            'QMenu::item:selected { background: #333333; color: #ffffff; }'
+            'QMenu::separator { height: 1px; background: #444444; margin: 4px 8px; }'
         )
         menu.addAction('Feed', self.feed_pet)
         menu.addAction('Play', self.play_with_pet)
@@ -1421,6 +1421,6 @@ class PetWindow(QWidget):
         painter.fillRect(x + width - 6, y + 3, 3, 3, edge)
         painter.fillRect(x + 3, y + height - 6, 3, 3, edge)
         painter.fillRect(x + width - 6, y + height - 6, 3, 3, edge)
-        painter.setPen(QColor(PALETTE['tray_background']))
+        painter.setPen(QColor(PALETTE['white']))
         for index, line in enumerate(lines):
             painter.drawText(x + 8, y + 16 + index * 12, line)

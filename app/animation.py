@@ -218,7 +218,9 @@ class SpeechBubble:
 
     @property
     def visible_text(self) -> str:
-        count = min(len(self.text), int(self.age * self.chars_per_second))
+        if not self.text:
+            return ''
+        count = min(len(self.text), max(1, int(self.age * self.chars_per_second)))
         return self.text[:count]
 
     def update(self, dt: float) -> bool:

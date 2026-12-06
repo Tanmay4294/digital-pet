@@ -62,7 +62,7 @@ def test_idle_face_applies_subtle_bob_and_look():
 
 def test_speech_bubble_reveals_text_over_time():
     bubble = SpeechBubble('Hello', lifetime=3.0, chars_per_second=2.0)
-    assert bubble.visible_text == ''
+    assert bubble.visible_text == 'H'
     bubble.update(1.5)
     assert bubble.visible_text == 'Hel'
     assert bubble.update(0.5)
