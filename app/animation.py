@@ -441,7 +441,7 @@ def apply_equalizer_dance(cubes: List, phase: float, intensity: float = 0.0, dt:
             dance_phase = phase * 0.65
             dance_span = 12.0 + 2.0 * strength
             side_bounce = cos(dance_phase) * dance_span
-            dance_jump = -abs(sin(dance_phase)) * (15.0 + 2.0 * strength)
+            dance_jump = -abs(sin(dance_phase)) * (15.0 + 2.0 * strength) * beat_strength
             target_y = center + (cube.home_y - center) * stretch + bounce + shake + dance_jump
             target_x = cube.home_x + side_bounce + sin(shake_phase * 0.83) * beat_strength * 5.0
             spring(cube, target_x, target_y, dt, k=240.0, damping=14.0)
