@@ -280,6 +280,7 @@ class AudioMonitor:
         self._active = False
         self._session_count = 0
         self._level = 0.0
+        self._beat = 0.0
         self._last_audio_time = 0.0
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -298,6 +299,12 @@ class AudioMonitor:
     def level(self) -> float:
         with self._lock:
             return self._level
+
+    @property
+    def beat(self) -> float:
+        """Recent positive loudness spikes, decaying quickly between beats."""
+        with self._lock:
+            return self._beat
 
     @staticmethod
     def _open_loopback_recorder():
@@ -363,13 +370,19 @@ class AudioMonitor:
                 with self._lock:
                     self._session_count = cnt
                     if loopback_available:
+                        previous_level = self._level
                         if level >= 0.025:
                             self._last_audio_time = now
                         self._level = max(level, self._level * 0.82)
+                        # Preserve each short RMS block's attack as a beat pulse.
+                        # The exponential tail lets the UI consume it smoothly.
+                        rise = max(0.0, level - previous_level)
+                        self._beat = max(min(1.0, rise * 5.0), self._beat * 0.72)
                         self._active = now - self._last_audio_time < 0.15
                     else:
                         # Session presence remains a visible fallback if loopback cannot open.
                         self._level = 0.35 if cnt > 0 else 0.0
+                        self._beat *= 0.72
                         self._active = cnt > 0
                 self._stop_event.wait(self.interval)
         finally:
@@ -399,6 +412,7 @@ class AudioMonitor:
             self._session_count = 0
             self._active = False
             self._level = 0.0
+            self._beat = 0.0
             self._last_audio_time = 0.0
 
     def set_enabled(self, enabled: bool):

@@ -817,6 +817,7 @@ class PetWindow(QWidget):
         self.flash_phase += dt * 8.0
         self.offline_phase += dt * 3.5
         music_level = self.audio_monitor.level
+        music_beat = self.audio_monitor.beat
         self.music_phase += dt * (5.0 + music_level * 12.0)
 
         # Determine visual color based on state, click, and telemetry
@@ -916,7 +917,7 @@ class PetWindow(QWidget):
                 cube.vx = 0.0
                 cube.vy = 0.0
         elif self.audio_monitor.is_playing and self.state != State.HIDDEN:
-            apply_equalizer_dance(self.cubes, self.music_phase, intensity=music_level, dt=dt)
+            apply_equalizer_dance(self.cubes, self.music_phase, intensity=music_level, dt=dt, beat=music_beat)
         elif self.landing_elapsed < self.landing_duration:
             self.landing_elapsed = min(self.landing_duration, self.landing_elapsed + dt)
             min_y = min((c.home_y for c in self.cubes), default=0.0)
@@ -964,7 +965,7 @@ class PetWindow(QWidget):
         elif self.state == State.TYPING:
             apply_ripple(self.cubes, self.music_phase, speed=self.state_context.get('typing_rate', 0.0), dt=dt)
         elif self.state == State.MUSIC:
-            apply_equalizer_dance(self.cubes, self.music_phase, intensity=music_level, dt=dt)
+            apply_equalizer_dance(self.cubes, self.music_phase, intensity=music_level, dt=dt, beat=music_beat)
         elif self.state == State.REMINDER:
             r_type = self.state_context.get('reminder')
             if r_type == 'break':
@@ -1413,16 +1414,18 @@ class PetWindow(QWidget):
                                 r_color
                             )
 
-        # Draw the timer ring centered on the pet's cube-grid bounds.
+        # Follow the rendered cube bounds so the timer stays centered while
+        # the pet dances, stretches, grows, or settles after being moved.
         if self.focus_timer.running or (0 < self.focus_timer.seconds_left() < self.focus_timer.total_duration):
             ring_slots = 24
             lit_slots = math.ceil(ring_slots * self.focus_timer.progress())
             ring_color = QColor(PALETTE['focus'] if self.focus_timer.mode == 'focus' else PALETTE['focus_break_color'])
             if self.cubes:
-                min_x = min(c.home_x for c in self.cubes)
-                max_x = max(c.home_x for c in self.cubes) + max(1, self.pet_size - 1)
-                min_y = min(c.home_y for c in self.cubes)
-                max_y = max(c.home_y for c in self.cubes) + max(1, self.pet_size - 1)
+                cube_size = max(1, self.pet_size - 1)
+                min_x = min(c.x for c in self.cubes)
+                max_x = max(c.x for c in self.cubes) + cube_size
+                min_y = min(c.y for c in self.cubes)
+                max_y = max(c.y for c in self.cubes) + cube_size
                 cx = self.offset_x + (min_x + max_x) / 2
                 cy = self.offset_y + (min_y + max_y) / 2
                 pet_extent = max(max_x - min_x, max_y - min_y)

@@ -413,11 +413,12 @@ def apply_ripple(cubes: List, phase: float, speed: float = 1.0, dt: float = 0.01
         spring(c, c.home_x, target_y, dt)
 
 
-def apply_equalizer_dance(cubes: List, phase: float, intensity: float = 0.0, dt: float = 0.016):
+def apply_equalizer_dance(cubes: List, phase: float, intensity: float = 0.0, dt: float = 0.016, beat: float = 0.0):
     """
     Stretch and bounce each cube column like a rainbow audio visualizer.
     """
     strength = max(0.0, min(1.0, float(intensity)))
+    beat_strength = max(0.0, min(1.0, float(beat)))
     set_equalizer_colors(cubes)
     columns = {}
     for cube in cubes:
@@ -430,9 +431,15 @@ def apply_equalizer_dance(cubes: List, phase: float, intensity: float = 0.0, dt:
         activity = 0.12 + 0.88 * abs(sin(phase * 1.15 + col * 1.25))
         stretch = 1.0 + (0.12 + 0.48 * strength) * activity
         bounce = sin(phase * 0.75 + col * 1.7) * (2.0 + 7.0 * strength) * activity
-        for cube in column_cubes:
-            target_y = center + (cube.home_y - center) * stretch + bounce
-            spring(cube, cube.home_x, target_y, dt, k=180.0, damping=17.0)
+        for index, cube in enumerate(column_cubes):
+            # Transient loopback energy drives a visible, fast shake; quieter
+            # passages keep the same gentle column motion at lower amplitude.
+            shake_phase = phase * 4.2 + index * 2.4 + col * 0.9
+            shake = sin(shake_phase) * (1.0 + 13.0 * beat_strength)
+            side_bounce = sin(phase * 1.7) * (1.3 + 1.8 * strength)
+            target_y = center + (cube.home_y - center) * stretch + bounce + shake
+            target_x = cube.home_x + side_bounce + sin(shake_phase * 0.83) * beat_strength * 5.0
+            spring(cube, target_x, target_y, dt, k=240.0, damping=14.0)
 
 
 def set_equalizer_colors(cubes: List):
