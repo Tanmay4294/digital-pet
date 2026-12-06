@@ -79,13 +79,16 @@ def test_context_menu_actions(qapp):
 
     # Feed pet
     window.feed_pet()
-    assert window.heart is not None
-    assert window.heart.opacity == 1.0
+    assert len(window.hearts) == 10
+    assert all(heart.opacity == 1.0 for heart in window.hearts)
+    assert any(heart.vx < 0 for heart in window.hearts)
+    assert any(heart.vx > 0 for heart in window.hearts)
 
     # Play with pet
     window.play_with_pet()
     assert window.click_cooldown > 0.0
     assert window.cubes[0].color == PALETTE['click']
+    assert len(window.hearts) == 20
 
     window.close()
 

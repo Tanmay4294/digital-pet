@@ -61,10 +61,10 @@ def test_click_distinct_from_drag(qapp):
     )
     window.mouseReleaseEvent(release_event)
     
-    # Click reaction triggered: pink color, heart particle, jump impulse
+    # Click reaction triggers a pink heart burst and jump impulse.
     assert window.cubes[0].color == PALETTE['click']
-    assert window.heart is not None
-    assert window.heart.opacity == 1.0
+    assert len(window.hearts) == 10
+    assert all(heart.opacity == 1.0 for heart in window.hearts)
     assert window.click_cooldown > 0.0
     
     window.close()

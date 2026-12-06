@@ -81,16 +81,26 @@ HEART_SHAPE = [
 ]
 
 class HeartParticle:
-    def __init__(self, x: float, y: float):
+    def __init__(
+        self, x: float, y: float, vx: float = 0.0, vy: float = -25.0,
+        lifetime: float = 0.8, cell_size: int = 2,
+    ):
         self.x = x
         self.y = y
+        self.vx = vx
+        self.vy = vy
+        self.cell_size = cell_size
         self.opacity = 1.0
-        self.lifetime = 0.8  # seconds
+        self.lifetime = max(0.2, lifetime)
         self.age = 0.0
 
     def update(self, dt: float) -> bool:
         self.age += dt
-        self.y -= 25.0 * dt  # float upward
+        self.x += self.vx * dt
+        self.y += self.vy * dt
+        drag = math.exp(-0.55 * dt)
+        self.vx *= drag
+        self.vy *= drag
         self.opacity = max(0.0, 1.0 - (self.age / self.lifetime))
         return self.age < self.lifetime
 
@@ -256,11 +266,11 @@ class PetWindow(QWidget):
         self.drag_velocity_x = 0.0
         self.drag_velocity_y = 0.0
         self.landing_elapsed = 1.0
-        self.landing_duration = 0.62
+        self.landing_duration = 0.80
 
         # Click & Heart reaction
         self.click_cooldown = 0.0
-        self.heart: Optional[HeartParticle] = None
+        self.hearts: List[HeartParticle] = []
 
         # Time delta management
         self.last_tick_time = time.monotonic()
@@ -714,10 +724,7 @@ class PetWindow(QWidget):
         if self.click_cooldown > 0:
             self.click_cooldown = max(0.0, self.click_cooldown - dt)
 
-        # Update heart particle
-        if self.heart:
-            if not self.heart.update(dt):
-                self.heart = None
+        self.hearts = [heart for heart in self.hearts if heart.update(dt)]
 
         # Update battery/charging particles & overlay particles
         self.shed_particles = [p for p in self.shed_particles if p.update(dt)]
@@ -859,16 +866,16 @@ class PetWindow(QWidget):
                 extent = max(1.0, math.hypot(max_x - min_x, max_y - min_y) * 0.5)
                 direction_x = self.drag_velocity_x / velocity
                 direction_y = self.drag_velocity_y / velocity
-                trail = min(18.0, velocity * 0.018)
+                trail = min(38.0, velocity * 0.07)
                 for c in self.cubes:
                     projection = ((c.home_x - center_x) * direction_x + (c.home_y - center_y) * direction_y) / extent
                     trailing_weight = max(0.0, min(1.0, 0.5 - projection * 0.5))
                     target_x = c.home_x - direction_x * trail * trailing_weight
                     target_y = c.home_y - direction_y * trail * trailing_weight
-                    spring(c, target_x, target_y, dt, k=82.0, damping=13.0)
+                    spring(c, target_x, target_y, dt, k=62.0, damping=10.5)
             else:
                 for c in self.cubes:
-                    spring(c, c.home_x, c.home_y, dt, k=82.0, damping=13.0)
+                    spring(c, c.home_x, c.home_y, dt, k=62.0, damping=10.5)
             decay = math.exp(-5.0 * dt)
             self.drag_velocity_x *= decay
             self.drag_velocity_y *= decay
@@ -882,17 +889,17 @@ class PetWindow(QWidget):
                 row_progress = (c.home_y - min_y) / row_extent
                 elapsed = self.landing_elapsed
                 if elapsed < 0.10:
-                    target_y = center_y + (c.home_y - center_y) * 0.72 + 4.0
+                    target_y = center_y + (c.home_y - center_y) * 0.58 + 8.0
                 elif elapsed < 0.20:
-                    bounce = math.sin(math.pi * (elapsed - 0.10) / 0.10) * 5.0
+                    bounce = math.sin(math.pi * (elapsed - 0.10) / 0.10) * 9.0
                     target_y = c.home_y - bounce
                 else:
-                    settle_start = 0.20 + row_progress * 0.24
+                    settle_start = 0.20 + row_progress * 0.34
                     settle_elapsed = elapsed - settle_start
                     if settle_elapsed < 0.0:
                         target_y = c.home_y + 1.0
                     elif settle_elapsed < 0.18:
-                        bounce = math.sin(math.pi * settle_elapsed / 0.18) * 2.0
+                        bounce = math.sin(math.pi * settle_elapsed / 0.18) * 3.5
                         target_y = c.home_y - bounce
                     else:
                         target_y = c.home_y
@@ -1052,8 +1059,8 @@ class PetWindow(QWidget):
         set_cubes_color(self.cubes, PALETTE['click'])
         apply_jump(self.cubes, impulse_y=-100.0)
 
-        # Spawn heart above creature center
-        self.heart = HeartParticle(x=self.offset_x + 35.0, y=self.offset_y - 25.0)
+        # Burst hearts from the creature center.
+        self.spawn_heart_burst()
         self.say(random.choice((
             'Hello!',
             'That tickles!',
@@ -1068,6 +1075,25 @@ class PetWindow(QWidget):
             'A little cuddle?',
             'Wheee!',
         )))
+
+    def spawn_heart_burst(self):
+        """Burst small pixel hearts outward from the pet's center."""
+        count = 10
+        center_x = self.offset_x + 45.0
+        center_y = self.offset_y + 27.0
+        burst = []
+        for index in range(count):
+            angle = (2.0 * math.pi * index / count) + random.uniform(-0.14, 0.14)
+            speed = random.uniform(78.0, 128.0)
+            burst.append(HeartParticle(
+                x=center_x + random.uniform(-2.0, 2.0),
+                y=center_y + random.uniform(-2.0, 2.0),
+                vx=math.cos(angle) * speed,
+                vy=math.sin(angle) * speed,
+                lifetime=random.uniform(0.72, 1.0),
+                cell_size=3 if index % 3 == 0 else 2,
+            ))
+        self.hearts = (self.hearts + burst)[-50:]
 
     # --- Task 2.4 & 4.1 Context Menu and Action Handlers ---
     def contextMenuEvent(self, event):
@@ -1103,7 +1129,7 @@ class PetWindow(QWidget):
         self.stats.feed()
         self._sync_stats()
         apply_jump(self.cubes, impulse_y=-60.0)
-        self.heart = HeartParticle(x=self.offset_x + 35.0, y=self.offset_y - 25.0)
+        self.spawn_heart_burst()
         self.say('Yum, thank you!')
 
     def play_with_pet(self):
@@ -1246,18 +1272,6 @@ class PetWindow(QWidget):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-
-        # Draw floating heart prop if active
-        if self.heart and self.heart.opacity > 0:
-            heart_color = QColor(PALETTE['click'])
-            heart_color.setAlphaF(self.heart.opacity)
-            cell_size = 4
-            for hy, hrow in enumerate(HEART_SHAPE):
-                for hx, hch in enumerate(hrow):
-                    if hch == '#':
-                        px = int(self.heart.x + hx * cell_size)
-                        py = int(self.heart.y + hy * cell_size)
-                        painter.fillRect(px, py, cell_size, cell_size, heart_color)
 
         # Draw floating sleep Z particles if asleep
         if self.state == State.SLEEP:
@@ -1473,6 +1487,24 @@ class PetWindow(QWidget):
 
         if self.speech_bubble and self.speech_bubble.visible_text:
             self.draw_speech_bubble(painter, self.speech_bubble.visible_text)
+
+        # Keep the heart burst above speech bubbles so the interaction stays visible.
+        for heart in self.hearts:
+            if heart.opacity <= 0:
+                continue
+            heart_color = QColor(PALETTE['click'])
+            heart_color.setAlphaF(heart.opacity)
+            cell_size = heart.cell_size
+            for hy, hrow in enumerate(HEART_SHAPE):
+                for hx, hch in enumerate(hrow):
+                    if hch == '#':
+                        painter.fillRect(
+                            int(heart.x + hx * cell_size),
+                            int(heart.y + hy * cell_size),
+                            cell_size,
+                            cell_size,
+                            heart_color,
+                        )
 
         # Small level marker remains within the pet's own window bounds.
         if self.level > 1:
