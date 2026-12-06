@@ -377,12 +377,13 @@ class AudioMonitor:
                         # Preserve each short RMS block's attack as a beat pulse.
                         # The exponential tail lets the UI consume it smoothly.
                         rise = max(0.0, level - previous_level)
-                        self._beat = max(min(1.0, rise * 5.0), self._beat * 0.72)
+                        pulse = min(1.0, rise * 8.0) ** 1.3
+                        self._beat = max(pulse, self._beat * 0.84)
                         self._active = now - self._last_audio_time < 0.15
                     else:
                         # Session presence remains a visible fallback if loopback cannot open.
                         self._level = 0.35 if cnt > 0 else 0.0
-                        self._beat *= 0.72
+                        self._beat *= 0.84
                         self._active = cnt > 0
                 self._stop_event.wait(self.interval)
         finally:
