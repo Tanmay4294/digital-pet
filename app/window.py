@@ -819,11 +819,13 @@ class PetWindow(QWidget):
         self.offline_phase += dt * 3.5
         music_level = self.audio_monitor.level
         music_beat = self.audio_monitor.beat
+        music_bpm = self.audio_monitor.bpm
         self.music_phase += dt * (5.0 + music_level * 12.0)
         if self.audio_monitor.is_playing:
             # Beat energy speeds up the shared X/Y dance arc; quiet passages
             # keep a slower, steady sway.
-            self.music_dance_phase += dt * (1.2 + music_beat * music_beat * 8.5)
+            dance_rate = math.pi * music_bpm / 60.0 if music_bpm > 0 else (1.2 + music_beat * music_beat * 8.5)
+            self.music_dance_phase += dt * dance_rate
 
         # Determine visual color based on state, click, and telemetry
         if self.is_dragging:

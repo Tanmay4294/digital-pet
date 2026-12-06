@@ -308,6 +308,9 @@ class AudioMonitor:
         self._beat = 0.0
         self._bass_level = 0.0
         self._treble_level = 0.0
+        self._last_onset_time = 0.0
+        self._beat_intervals = deque(maxlen=9)
+        self._bpm = 0.0
         self._last_audio_time = 0.0
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -332,6 +335,14 @@ class AudioMonitor:
         """Recent positive loudness spikes, decaying quickly between beats."""
         with self._lock:
             return self._beat
+
+    @property
+    def bpm(self) -> float:
+        """Smoothed tempo from repeated loopback onsets; zero until locked."""
+        with self._lock:
+            if time.monotonic() - self._last_audio_time > 2.0:
+                return 0.0
+            return self._bpm
 
     @staticmethod
     def _open_loopback_recorder():
@@ -416,6 +427,19 @@ class AudioMonitor:
                         treble_rise = max(0.0, treble_level - previous_treble)
                         pulse = min(1.0, max(rise * 8.0, bass_rise * 10.0, treble_rise * 10.0)) ** 1.3
                         self._beat = max(pulse, self._beat * 0.84)
+                        if pulse >= 0.45 and now - self._last_onset_time >= 0.28:
+                            if self._last_onset_time > 0.0:
+                                interval = now - self._last_onset_time
+                                if 0.30 <= interval <= 1.50:
+                                    self._beat_intervals.append(interval)
+                                    if len(self._beat_intervals) >= 3:
+                                        ordered = sorted(self._beat_intervals)
+                                        median = ordered[len(ordered) // 2]
+                                        consistent = [v for v in ordered if abs(v - median) <= median * 0.22]
+                                        if len(consistent) >= 3:
+                                            estimate = 60.0 / (sum(consistent) / len(consistent))
+                                            self._bpm = estimate if self._bpm == 0.0 else self._bpm * 0.7 + estimate * 0.3
+                            self._last_onset_time = now
                         self._active = now - self._last_audio_time < 0.15
                     else:
                         # Session presence remains a visible fallback if loopback cannot open.
@@ -453,6 +477,9 @@ class AudioMonitor:
             self._beat = 0.0
             self._bass_level = 0.0
             self._treble_level = 0.0
+            self._last_onset_time = 0.0
+            self._beat_intervals.clear()
+            self._bpm = 0.0
             self._last_audio_time = 0.0
 
     def set_enabled(self, enabled: bool):
