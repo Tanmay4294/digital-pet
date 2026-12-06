@@ -57,7 +57,6 @@ from app.timers import (
     Reminders,
     FocusTimer,
     deadline_status,
-    time_palette,
     is_late_night,
 )
 from app.persistence import load_settings, save as save_settings, PATH as SETTINGS_PATH
@@ -106,10 +105,6 @@ class PetWindow(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setWindowTitle("Digital Cube Pet")
         self.resize(180, 160)
-        self.menu_panel_open = False
-        self.menu_repaint_timer = QTimer(self)
-        self.menu_repaint_timer.setInterval(80)
-        self.menu_repaint_timer.timeout.connect(self.update)
 
         # Position above taskbar
         primary_screen = QApplication.primaryScreen()
@@ -789,7 +784,9 @@ class PetWindow(QWidget):
         self.music_phase += dt * 5.0
 
         # Determine visual color based on state, click, and telemetry
-        if not self.is_dragging and self.click_cooldown <= 0:
+        if self.is_dragging:
+            set_cubes_color(self.cubes, PALETTE['drag'])
+        elif self.click_cooldown <= 0:
             if self.state == State.DND:
                 set_cubes_color(self.cubes, PALETTE['gray'])
             elif self.overlay_cooldown > 0 and self.overlay_color:
@@ -837,13 +834,8 @@ class PetWindow(QWidget):
                 )
             elif self.power_mode == 'cube_shed':
                 set_cubes_color(self.cubes, self.power_color)
-            elif self.cpu_val >= 70.0:
-                set_cubes_color(self.cubes, PALETTE['cpu_warm'])
-            elif self.is_ram_burden:
-                # Normal walk color base, top cubes will render as orange burden
-                set_cubes_color(self.cubes, time_palette(now_hour))
             else:
-                set_cubes_color(self.cubes, time_palette(now_hour))
+                set_cubes_color(self.cubes, PALETTE['walk'])
 
         # State-dependent physics update
         if self.is_dragging:
@@ -1025,13 +1017,6 @@ class PetWindow(QWidget):
         menu.addAction(pause_label, self.toggle_pause)
         menu.addSeparator()
         menu.addAction('Quit', QApplication.quit)
-        self.menu_panel_open = True
-        self.menu_repaint_timer.start()
-        def close_panel():
-            self.menu_panel_open = False
-            self.menu_repaint_timer.stop()
-            self.update()
-        menu.aboutToHide.connect(close_panel)
         menu.exec(event.globalPos())
 
     def feed_pet(self):
@@ -1346,21 +1331,17 @@ class PetWindow(QWidget):
                             painter.fillRect(int(ax_base + ax * a_cell), int(ay_base + ay * a_cell), a_cell, a_cell, a_color)
 
         # Draw each particle cube
-        if getattr(self, 'menu_panel_open', False):
-            self.draw_cube_menu_panel(painter)
         cube_size = max(1, self.pet_size - 1)
         offset_x = self.offset_x
         offset_y = self.offset_y
-        ram_burden_color = QColor(PALETTE['ram'])
-
         visible_cubes = self.cubes
         if self.hunger >= 70:
             # Omit central belly cubes to show hunger without changing the grid model.
             visible_cubes = [c for c in self.cubes if not (32 <= c.home_x <= 56 and 27 <= c.home_y <= 45)]
         for c in visible_cubes:
             # RAM burden: top cubes rendered with orange burden color
-            if self.is_ram_burden and c.home_y <= 9.0:
-                color = ram_burden_color
+            if self.is_dragging:
+                color = QColor(PALETTE['drag'])
             else:
                 color = QColor(c.color)
 
@@ -1418,18 +1399,6 @@ class PetWindow(QWidget):
         if hasattr(self, 'audio_monitor') and self.audio_monitor:
             self.audio_monitor.stop()
         super().closeEvent(event)
-
-    def draw_cube_menu_panel(self, painter: QPainter):
-        """Render a white cube-grid panel while the context menu is open."""
-        x0, y0, width, height = 8, 30, 152, 110
-        painter.fillRect(x0, y0, width, height, QColor(PALETTE['white']))
-        edge = QColor(PALETTE['walk'])
-        for x in range(x0, x0 + width, 6):
-            painter.fillRect(x, y0, 3, 3, edge)
-            painter.fillRect(x, y0 + height - 3, 3, 3, edge)
-        for y in range(y0, y0 + height, 6):
-            painter.fillRect(x0, y, 3, 3, edge)
-            painter.fillRect(x0 + width - 3, y, 3, 3, edge)
 
     def draw_speech_bubble(self, painter: QPainter, text: str):
         """Draw a pixel-border bubble and a short wrapped typewriter line."""

@@ -112,7 +112,7 @@ def test_startup_greeting_and_speech_bubble(qapp):
     assert window.startup_greeting_shown
     window.close()
 
-def test_context_menu_uses_white_panel_and_repaint_timer(qapp, monkeypatch):
+def test_context_menu_does_not_draw_extra_panel_over_pet(qapp, monkeypatch):
     from PySide6.QtGui import QContextMenuEvent
     window = PetWindow()
     captured = {}
@@ -120,44 +120,34 @@ def test_context_menu_uses_white_panel_and_repaint_timer(qapp, monkeypatch):
     class MenuProbe:
         def __init__(self, parent=None):
             self.style = ''
-            self.about_to_hide = None
         def setStyleSheet(self, value):
             self.style = value
         def addAction(self, *args):
             return None
         def addSeparator(self):
             return None
-        @property
-        def aboutToHide(self):
-            class Signal:
-                def connect(inner_self, callback):
-                    self.about_to_hide = callback
-            return Signal()
         def exec(self, _pos):
             captured['style'] = self.style
-            captured['open'] = window.menu_panel_open
-            captured['timer'] = window.menu_repaint_timer.isActive()
-            self.about_to_hide()
+            captured['overlay_exists'] = hasattr(window, 'menu_panel_open')
 
     monkeypatch.setattr('app.window.QMenu', MenuProbe)
     event = QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(10, 10), QPoint(20, 20))
     window.contextMenuEvent(event)
     assert '#ffffff' in captured['style']
-    assert captured['open'] and captured['timer']
-    assert not window.menu_panel_open and not window.menu_repaint_timer.isActive()
+    assert not captured['overlay_exists']
     window.close()
 
 def test_telemetry_visual_reaction(qapp):
     window = PetWindow()
     window.base_speed = 48.0
 
-    # Test CPU warm (>= 70%)
+    # Ordinary CPU load preserves the single teal base color.
     window.cpu_val = 75.0
     window.ram_val = 50.0
     window.is_cpu_panic = False
     window.is_ram_burden = False
     window.update_physics(dt=0.016)
-    assert window.cubes[0].color == PALETTE['cpu_warm']
+    assert window.cubes[0].color == PALETTE['walk']
 
     # Test CPU panic (sustained >= 90%)
     window.cpu_val = 92.0
@@ -174,5 +164,7 @@ def test_telemetry_visual_reaction(qapp):
     window.speed = window.base_speed * 0.5 if window.is_ram_burden else window.base_speed
     assert window.is_ram_burden
     assert window.speed == 24.0
+    window.update_physics(0.016)
+    assert all(c.color == PALETTE['walk'] for c in window.cubes)
 
     window.close()

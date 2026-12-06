@@ -96,6 +96,9 @@ def test_drag_and_landing_squash(qapp):
     
     assert window.is_dragging
     assert window.cubes[0].color == PALETTE['drag']
+    window.is_ram_burden = True
+    window.update_physics(dt=0.016)
+    assert all(c.color == PALETTE['drag'] for c in window.cubes)
     
     # Release after drag: triggers landing squash bounce, resets color to walk
     release_event = QMouseEvent(

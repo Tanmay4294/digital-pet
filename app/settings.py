@@ -30,6 +30,26 @@ class SettingsDialog(QDialog):
 
         self.setWindowTitle("Digital Cube Pet — Settings")
         self.setMinimumWidth(340)
+        self.setStyleSheet("""
+            QDialog { background-color: #101010; color: #f2f2f2; }
+            QLabel, QCheckBox { color: #f2f2f2; }
+            QLineEdit, QListWidget {
+                background-color: #1b1b1b; color: #f2f2f2;
+                border: 1px solid #555; selection-background-color: #315d68;
+                padding: 4px;
+            }
+            QLineEdit::placeholder { color: #aaa; }
+            QPushButton {
+                background-color: #292929; color: #f2f2f2;
+                border: 1px solid #555; border-radius: 3px; padding: 5px 12px;
+            }
+            QPushButton:hover { background-color: #3a3a3a; }
+            QSlider::groove:horizontal { height: 4px; background: #555; }
+            QSlider::handle:horizontal {
+                background: #20d6c7; border: 1px solid #8ff9e9;
+                width: 12px; margin: -5px 0; border-radius: 6px;
+            }
+        """)
 
         layout = QVBoxLayout(self)
         form = QFormLayout()

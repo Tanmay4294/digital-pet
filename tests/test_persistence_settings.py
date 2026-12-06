@@ -63,6 +63,7 @@ def test_settings_dialog_live_sliders_and_collect(qapp, tmp_path):
     cfg_path = tmp_path / 'settings.json'
     w = PetWindow(settings_path=cfg_path)
     dlg = SettingsDialog(w, load_settings(cfg_path))
+    assert '#101010' in dlg.styleSheet()
 
     dlg.size_slider.setValue(11)
     assert w.pet_size == 11
