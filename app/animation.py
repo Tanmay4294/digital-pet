@@ -99,6 +99,41 @@ EYE_SHAPE = [
     " ### ",
 ]
 
+# Pixel crescent moon for late-night indigo mode
+MOON_SHAPE = [
+    "  ###",
+    " ##  ",
+    "##   ",
+    " ##  ",
+    "  ###",
+]
+
+# Pixel deadline sign for upcoming/due deadlines
+DEADLINE_SHAPE = [
+    "#####",
+    "# # #",
+    "# # #",
+    "#   #",
+    "#####",
+]
+
+class FallingStarParticle:
+    """Late-night falling star particle."""
+    def __init__(self, x: float, y: float, color: str = '#a8b5ff'):
+        self.x = x
+        self.y = y
+        self.color = color
+        self.opacity = 1.0
+        self.lifetime = 1.2
+        self.age = 0.0
+
+    def update(self, dt: float) -> bool:
+        self.age += dt
+        self.x -= 45.0 * dt
+        self.y += 35.0 * dt
+        self.opacity = max(0.0, 1.0 - (self.age / self.lifetime))
+        return self.age < self.lifetime
+
 class ZParticle:
     def __init__(self, x: float, y: float):
         self.x = x

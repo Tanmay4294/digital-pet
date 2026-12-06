@@ -1,5 +1,6 @@
 import math
 import time
+from datetime import datetime
 from typing import Optional, List
 
 from PySide6.QtWidgets import QWidget, QApplication, QMenu
@@ -23,12 +24,15 @@ from app.animation import (
     LightningParticle,
     ConfettiParticle,
     OverlayPropParticle,
+    FallingStarParticle,
     LIGHTNING_SHAPE,
     QUESTION_SHAPE,
     PARCEL_SHAPE,
     USB_SHAPE,
     WATER_SHAPE,
     EYE_SHAPE,
+    MOON_SHAPE,
+    DEADLINE_SHAPE,
 )
 from app.states import State, resolve, default_state_context
 from app.monitor import (
@@ -40,7 +44,13 @@ from app.monitor import (
     UsbMonitor,
 )
 from app.events import EventQueue, DownloadWatcher
-from app.timers import Reminders
+from app.timers import (
+    Reminders,
+    FocusTimer,
+    deadline_status,
+    time_palette,
+    is_late_night,
+)
 
 # Mini 5x5 pixel heart shape for click reaction
 HEART_SHAPE = [
@@ -140,6 +150,14 @@ class PetWindow(QWidget):
         self.reminders = Reminders()
         self.reminder_timer = 0.0
         self.reminder_phase = 0.0
+
+        # Pomodoro, Deadlines, and Time-of-day
+        self.focus_timer = FocusTimer()
+        self.deadlines: List[str] = []
+        self.falling_stars: List[FallingStarParticle] = []
+        self.star_spawn_timer = 0.0
+        self.startup_greeting_timer = 2.0
+        apply_assemble(self.cubes, spread=30.0)
 
         # Drag & Click state
         self.drag_origin: Optional[QPoint] = None
@@ -386,6 +404,38 @@ class PetWindow(QWidget):
                 self.state_context['reminder'] = None
                 self.reminder_timer = 0.0
 
+        if self.startup_greeting_timer > 0:
+            self.startup_greeting_timer = max(0.0, self.startup_greeting_timer - dt)
+
+        # Pomodoro focus/break completion check
+        completed_mode = self.focus_timer.check_completed()
+        if completed_mode == 'focus':
+            apply_jump(self.cubes, impulse_y=-95.0)
+            for _ in range(16):
+                self.confetti_particles.append(
+                    ConfettiParticle(x=self.offset_x + 44.0, y=self.offset_y, color='#ffd05a')
+                )
+            self.focus_timer.start_break()
+            self.state_context['focus'] = True
+        elif completed_mode == 'break':
+            apply_jump(self.cubes, impulse_y=-75.0)
+            for _ in range(12):
+                self.confetti_particles.append(
+                    ConfettiParticle(x=self.offset_x + 44.0, y=self.offset_y, color='#39e879')
+                )
+            self.state_context['focus'] = False
+
+        # Late-night falling stars after midnight (00:00 - 04:59)
+        now_hour = datetime.now().hour
+        if is_late_night(now_hour) and self.state not in (State.HIDDEN, State.DND, State.SLEEP):
+            self.star_spawn_timer += dt
+            if self.star_spawn_timer >= 2.5:
+                self.star_spawn_timer = 0.0
+                self.falling_stars.append(
+                    FallingStarParticle(x=self.offset_x + 85.0, y=self.offset_y - 35.0)
+                )
+        self.falling_stars = [s for s in self.falling_stars if s.update(dt)]
+
         self.flash_phase += dt * 8.0
         self.offline_phase += dt * 3.5
 
@@ -418,15 +468,20 @@ class PetWindow(QWidget):
                     set_cubes_color(self.cubes, PALETTE['water'])
                 elif r_type == 'eyes':
                     set_cubes_color(self.cubes, PALETTE['eyes'])
+            elif self.focus_timer.running:
+                set_cubes_color(
+                    self.cubes,
+                    PALETTE['focus'] if self.focus_timer.mode == 'focus' else '#39e879'
+                )
             elif self.power_mode == 'cube_shed':
                 set_cubes_color(self.cubes, self.power_color)
             elif self.cpu_val >= 70.0:
                 set_cubes_color(self.cubes, PALETTE['cpu_warm'])
             elif self.is_ram_burden:
                 # Normal walk color base, top cubes will render as orange burden
-                set_cubes_color(self.cubes, PALETTE['walk'])
+                set_cubes_color(self.cubes, time_palette(now_hour))
             else:
-                set_cubes_color(self.cubes, PALETTE['walk'])
+                set_cubes_color(self.cubes, time_palette(now_hour))
 
         # State-dependent physics update
         if self.is_dragging:
@@ -553,12 +608,21 @@ class PetWindow(QWidget):
         # Spawn heart above creature center
         self.heart = HeartParticle(x=self.offset_x + 35.0, y=self.offset_y - 25.0)
 
-    # --- Task 2.4 Context Menu and Action Handlers ---
+    # --- Task 2.4 & 4.1 Context Menu and Action Handlers ---
     def contextMenuEvent(self, event):
         menu = QMenu(self)
         menu.addAction('Feed', self.feed_pet)
         menu.addAction('Play', self.play_with_pet)
-        menu.addAction('Start Pomodoro', self.start_focus)
+
+        if self.focus_timer.running:
+            menu.addAction('Pause Pomodoro', self.start_focus)
+            menu.addAction('Stop Pomodoro', self.stop_focus)
+        elif 0 < self.focus_timer.seconds_left() < self.focus_timer.total_duration:
+            menu.addAction('Resume Pomodoro', self.start_focus)
+            menu.addAction('Stop Pomodoro', self.stop_focus)
+        else:
+            menu.addAction('Start Pomodoro', self.start_focus)
+
         menu.addAction('Settings', self.open_settings)
         menu.addSeparator()
         pause_label = 'Resume' if self.is_paused else 'Pause'
@@ -570,15 +634,29 @@ class PetWindow(QWidget):
     def feed_pet(self):
         """Feed action handler (wired to feeding bounce/reaction)."""
         apply_jump(self.cubes, impulse_y=-60.0)
-        self.heart = HeartParticle(x=80.0, y=10.0)
+        self.heart = HeartParticle(x=self.offset_x + 35.0, y=self.offset_y - 25.0)
 
     def play_with_pet(self):
         """Play action handler (wired to jump and heart reaction)."""
         self.on_pet_clicked()
 
     def start_focus(self):
-        """Pomodoro focus session trigger (stub for Phase 4)."""
-        pass
+        """Starts, pauses, or resumes the Pomodoro focus/break timer."""
+        if self.focus_timer.running:
+            self.focus_timer.pause()
+            self.state_context['focus'] = False
+        elif 0 < self.focus_timer.seconds_left() < self.focus_timer.total_duration:
+            self.focus_timer.resume()
+            self.state_context['focus'] = True
+        else:
+            self.focus_timer.reset('focus')
+            self.focus_timer.start()
+            self.state_context['focus'] = True
+
+    def stop_focus(self):
+        """Stops and resets the Pomodoro timer."""
+        self.focus_timer.reset('focus')
+        self.state_context['focus'] = False
 
     def open_settings(self):
         """Settings dialog trigger (stub for Phase 4)."""
@@ -691,6 +769,56 @@ class PetWindow(QWidget):
                                 r_cell,
                                 r_color
                             )
+
+        # Draw Pomodoro shrinking cube ring
+        if self.focus_timer.running or (0 < self.focus_timer.seconds_left() < self.focus_timer.total_duration):
+            ring_slots = 24
+            lit_slots = math.ceil(ring_slots * self.focus_timer.progress())
+            ring_color = QColor(PALETTE['focus'] if self.focus_timer.mode == 'focus' else '#39e879')
+            cx = self.offset_x + 48
+            cy = self.offset_y + 28
+            radius = 48.0
+            for i in range(lit_slots):
+                angle = -math.pi / 2 + (2 * math.pi * i / ring_slots)
+                rx = int(cx + math.cos(angle) * radius)
+                ry = int(cy + math.sin(angle) * radius)
+                painter.fillRect(rx, ry, 4, 4, ring_color)
+
+        # Draw late-night indigo moon & falling stars after midnight
+        if is_late_night(datetime.now().hour) and self.state != State.SLEEP:
+            m_color = QColor(PALETTE['night'])
+            m_cell = 3
+            for my, mrow in enumerate(MOON_SHAPE):
+                for mx, mch in enumerate(mrow):
+                    if mch == '#':
+                        painter.fillRect(int(self.offset_x - 16 + mx * m_cell), int(self.offset_y - 24 + my * m_cell), m_cell, m_cell, m_color)
+            for fs in self.falling_stars:
+                if fs.opacity > 0:
+                    fs_color = QColor(fs.color)
+                    fs_color.setAlphaF(fs.opacity)
+                    painter.fillRect(int(fs.x), int(fs.y), 4, 4, fs_color)
+
+        # Draw deadline sign (orange -> red, faster pulse as due approaches)
+        if self.deadlines:
+            try:
+                status_label, d_color_hex, d_days = min(
+                    (deadline_status(d) for d in self.deadlines),
+                    key=lambda item: item[2]
+                )
+                if d_days <= 7:
+                    pulse_speed = 1.8 if d_days <= 0 else (1.0 if d_days <= 3 else 0.5)
+                    alpha = 0.6 + 0.4 * abs(math.sin(self.flash_phase * pulse_speed))
+                    d_color = QColor(d_color_hex)
+                    d_color.setAlphaF(alpha)
+                    d_cell = 3
+                    dx_base = self.offset_x + 92
+                    dy_base = self.offset_y - 22
+                    for dy, drow in enumerate(DEADLINE_SHAPE):
+                        for dx, dch in enumerate(drow):
+                            if dch == '#':
+                                painter.fillRect(int(dx_base + dx * d_cell), int(dy_base + dy * d_cell), d_cell, d_cell, d_color)
+            except ValueError:
+                pass
 
         # Draw each particle cube
         cube_size = 8
