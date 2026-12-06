@@ -34,9 +34,9 @@ class SettingsDialog(QDialog):
         layout = QVBoxLayout(self)
         form = QFormLayout()
 
-        # Pet Size Slider (bounded 6..14)
+        # Pet Size Slider (bounded 2..14)
         self.size_slider = QSlider(Qt.Horizontal)
-        self.size_slider.setRange(6, 14)
+        self.size_slider.setRange(2, 14)
         self.size_slider.setValue(int(self.settings.get('pet_size', 9)))
         self.size_label = QLabel(f"{self.size_slider.value()} px")
         size_row = QHBoxLayout()
@@ -67,6 +67,11 @@ class SettingsDialog(QDialog):
         self.chk_autostart = QCheckBox("Start with Windows (per-user registry)")
         self.chk_autostart.setChecked(bool(self.settings.get('autostart', False)))
         layout.addWidget(self.chk_autostart)
+
+        self.chk_keep_still = QCheckBox("Keep pet still (disable automatic walking)")
+        self.chk_keep_still.setChecked(bool(self.settings.get('keep_still', False)))
+        self.chk_keep_still.toggled.connect(self._on_keep_still_toggled)
+        layout.addWidget(self.chk_keep_still)
 
         self.chk_typing = QCheckBox("Typing cadence (counts key rate only; never logs keys)")
         self.chk_typing.setChecked(bool(self.settings.get('typing_monitoring', True)))
@@ -139,6 +144,10 @@ class SettingsDialog(QDialog):
         if self.window:
             self.window.set_dnd(checked)
 
+    def _on_keep_still_toggled(self, checked: bool):
+        if self.window:
+            self.window.set_keep_still(checked)
+
     def _add_deadline(self):
         text = self.deadline_input.text().strip()
         if not text:
@@ -162,6 +171,7 @@ class SettingsDialog(QDialog):
             'speed': float(self.speed_slider.value()),
             'dnd': bool(self.chk_dnd.isChecked()),
             'autostart': bool(self.chk_autostart.isChecked()),
+            'keep_still': bool(self.chk_keep_still.isChecked()),
             'typing_monitoring': bool(self.chk_typing.isChecked()),
             'music_monitoring': bool(self.chk_music.isChecked()),
             'edge_anchor_enabled': bool(self.chk_edge_anchor.isChecked()),

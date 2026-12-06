@@ -70,6 +70,13 @@ def test_settings_dialog_live_sliders_and_collect(qapp, tmp_path):
     dlg.speed_slider.setValue(80)
     assert w.base_speed == 80.0
 
+    assert dlg.size_slider.minimum() == 2
+    dlg.size_slider.setValue(2)
+    assert w.pet_size == 2
+    dlg.chk_keep_still.setChecked(True)
+    assert w.is_paused
+    assert w.state_context['walking'] is False
+
     dlg.chk_dnd.setChecked(True)
     assert w.state_context['dnd'] is True
 
@@ -77,13 +84,30 @@ def test_settings_dialog_live_sliders_and_collect(qapp, tmp_path):
     dlg._add_deadline()
 
     collected = dlg.collect_settings()
-    assert collected['pet_size'] == 11
     assert collected['speed'] == 80.0
+    assert collected['pet_size'] == 2
+    assert collected['keep_still'] is True
     assert collected['dnd'] is True
     assert '2026-12-25' in collected['deadlines']
 
     dlg.close()
     w.close()
+
+
+def test_keep_still_and_minimum_size_persist(qapp, tmp_path):
+    cfg_path = tmp_path / 'settings.json'
+    window = PetWindow(settings_path=cfg_path)
+    window.set_pet_size(1)
+    assert window.pet_size == 2
+    window.set_keep_still(True)
+    window.save_current_settings()
+    window.close()
+
+    restored = PetWindow(settings_path=cfg_path)
+    assert restored.pet_size == 2
+    assert restored.is_paused
+    assert restored.state_context['walking'] is False
+    restored.close()
 
 
 @pytest.mark.skipif(sys.platform != 'win32', reason='Windows registry test')

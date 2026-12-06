@@ -121,7 +121,7 @@ class PetWindow(QWidget):
         self.settings_path = settings_path
         self._custom_cubes = cubes is not None
         self.settings = load_settings(self.settings_path)
-        self.pet_size = max(6, min(14, int(self.settings.get('pet_size', 9))))
+        self.pet_size = max(2, min(14, int(self.settings.get('pet_size', 9))))
 
         # Optional privacy-safe typing cadence and approximate audio session monitoring.
         self.typing_monitor = TypingMonitor(enabled=bool(self.settings.get('typing_monitoring', True)))
@@ -154,7 +154,8 @@ class PetWindow(QWidget):
         self.base_speed = max(16.0, min(96.0, float(self.settings.get('speed', 48.0))))
         self.speed = self.base_speed
         self.walk_phase = 0.0
-        self.is_paused = False
+        self.is_paused = bool(self.settings.get('keep_still', False))
+        self.state_context['walking'] = not self.is_paused
 
         # Stats & options restored from persistence
         self.stats = PetStats(
@@ -1066,8 +1067,8 @@ class PetWindow(QWidget):
         self.state_context['focus'] = False
 
     def set_pet_size(self, size: int):
-        """Updates pet cube grid cell size live with bounds [6, 14]."""
-        clamped = max(6, min(14, int(size)))
+        """Updates pet cube grid cell size live with bounds [2, 14]."""
+        clamped = max(2, min(14, int(size)))
         if clamped != self.pet_size:
             self.pet_size = clamped
             if not self._custom_cubes:
@@ -1085,6 +1086,11 @@ class PetWindow(QWidget):
         if hasattr(self, 'tray') and self.tray and hasattr(self.tray, 'action_dnd'):
             self.tray.action_dnd.setChecked(bool(enabled))
 
+    def set_keep_still(self, enabled: bool):
+        """Enable or disable persistent still mode and update the state machine."""
+        self.is_paused = bool(enabled)
+        self.state_context['walking'] = not self.is_paused
+
     def save_current_settings(self):
         """Persists current preferences and stats atomically to AppData."""
         if hasattr(self, 'stats'):
@@ -1092,6 +1098,7 @@ class PetWindow(QWidget):
             self._sync_stats()
         data = {
             'pet_size': self.pet_size,
+            'keep_still': bool(self.is_paused),
             'speed': self.base_speed,
             'dnd': bool(self.state_context.get('dnd', False)),
             'autostart': self.autostart,
@@ -1117,6 +1124,7 @@ class PetWindow(QWidget):
 
         snapshot = {
             'pet_size': self.pet_size,
+            'keep_still': bool(self.is_paused),
             'speed': self.base_speed,
             'dnd': bool(self.state_context.get('dnd', False)),
             'autostart': self.autostart,
@@ -1132,6 +1140,7 @@ class PetWindow(QWidget):
             self.set_pet_size(updated['pet_size'])
             self.set_pet_speed(updated['speed'])
             self.set_dnd(updated['dnd'])
+            self.set_keep_still(updated['keep_still'])
             self.deadlines = updated['deadlines']
             self.reminders_enabled = updated['reminders']
             self.typing_monitor.set_enabled(updated['typing_monitoring'])
@@ -1155,13 +1164,14 @@ class PetWindow(QWidget):
             self.set_pet_size(snapshot['pet_size'])
             self.set_pet_speed(snapshot['speed'])
             self.set_dnd(snapshot['dnd'])
+            self.set_keep_still(snapshot['keep_still'])
             self.typing_monitor.set_enabled(snapshot['typing_monitoring'])
             self.audio_monitor.set_enabled(snapshot['music_monitoring'])
             self.edge_anchor_enabled = bool(snapshot['edge_anchor_enabled'])
 
     def toggle_pause(self):
         """Pauses or resumes pet autonomous movement."""
-        self.is_paused = not self.is_paused
+        self.set_keep_still(not self.is_paused)
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -1338,7 +1348,7 @@ class PetWindow(QWidget):
         # Draw each particle cube
         if getattr(self, 'menu_panel_open', False):
             self.draw_cube_menu_panel(painter)
-        cube_size = max(2, self.pet_size - 1)
+        cube_size = max(1, self.pet_size - 1)
         offset_x = self.offset_x
         offset_y = self.offset_y
         ram_burden_color = QColor(PALETTE['ram'])
