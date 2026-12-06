@@ -924,7 +924,7 @@ class PetWindow(QWidget):
                 cube.vx = 0.0
                 cube.vy = 0.0
         elif self.audio_monitor.is_playing and self.state != State.HIDDEN:
-            apply_equalizer_dance(self.cubes, self.music_phase, intensity=music_level, dt=dt, beat=music_beat, dance_phase=self.music_dance_phase)
+            apply_equalizer_dance(self.cubes, self.music_phase, intensity=music_level, dt=dt, beat=music_beat, dance_phase=self.music_dance_phase, bpm=music_bpm)
         elif self.landing_elapsed < self.landing_duration:
             self.landing_elapsed = min(self.landing_duration, self.landing_elapsed + dt)
             min_y = min((c.home_y for c in self.cubes), default=0.0)
@@ -972,7 +972,7 @@ class PetWindow(QWidget):
         elif self.state == State.TYPING:
             apply_ripple(self.cubes, self.music_phase, speed=self.state_context.get('typing_rate', 0.0), dt=dt)
         elif self.state == State.MUSIC:
-            apply_equalizer_dance(self.cubes, self.music_phase, intensity=music_level, dt=dt, beat=music_beat, dance_phase=self.music_dance_phase)
+            apply_equalizer_dance(self.cubes, self.music_phase, intensity=music_level, dt=dt, beat=music_beat, dance_phase=self.music_dance_phase, bpm=music_bpm)
         elif self.state == State.REMINDER:
             r_type = self.state_context.get('reminder')
             if r_type == 'break':
