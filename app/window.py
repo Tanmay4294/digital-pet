@@ -866,16 +866,16 @@ class PetWindow(QWidget):
                 extent = max(1.0, math.hypot(max_x - min_x, max_y - min_y) * 0.5)
                 direction_x = self.drag_velocity_x / velocity
                 direction_y = self.drag_velocity_y / velocity
-                trail = min(38.0, velocity * 0.07)
+                trail = min(48.0, velocity * 0.10)
                 for c in self.cubes:
                     projection = ((c.home_x - center_x) * direction_x + (c.home_y - center_y) * direction_y) / extent
                     trailing_weight = max(0.0, min(1.0, 0.5 - projection * 0.5))
                     target_x = c.home_x - direction_x * trail * trailing_weight
                     target_y = c.home_y - direction_y * trail * trailing_weight
-                    spring(c, target_x, target_y, dt, k=62.0, damping=10.5)
+                    spring(c, target_x, target_y, dt, k=54.0, damping=9.5)
             else:
                 for c in self.cubes:
-                    spring(c, c.home_x, c.home_y, dt, k=62.0, damping=10.5)
+                    spring(c, c.home_x, c.home_y, dt, k=54.0, damping=9.5)
             decay = math.exp(-5.0 * dt)
             self.drag_velocity_x *= decay
             self.drag_velocity_y *= decay
@@ -1091,7 +1091,7 @@ class PetWindow(QWidget):
                 vx=math.cos(angle) * speed,
                 vy=math.sin(angle) * speed,
                 lifetime=random.uniform(0.72, 1.0),
-                cell_size=3 if index % 3 == 0 else 2,
+                cell_size=2,
             ))
         self.hearts = (self.hearts + burst)[-50:]
 
