@@ -6,7 +6,7 @@ from typing import Optional, List
 
 from PySide6.QtWidgets import QWidget, QApplication, QMenu
 from PySide6.QtCore import Qt, QPoint, QTimer
-from PySide6.QtGui import QPainter, QColor
+from PySide6.QtGui import QPainter, QColor, QFontMetrics
 
 from app.cubes import make_cubes, Cube
 from app.animation import (
@@ -989,7 +989,20 @@ class PetWindow(QWidget):
 
         # Spawn heart above creature center
         self.heart = HeartParticle(x=self.offset_x + 35.0, y=self.offset_y - 25.0)
-        self.say(random.choice(('Hello!', 'That tickles!', 'Let’s play!')))
+        self.say(random.choice((
+            'Hello!',
+            'That tickles!',
+            'Let’s play!',
+            'Nice to see you!',
+            'Boop!',
+            'You made me smile!',
+            'Again, please!',
+            'I like that!',
+            'Hehe, stop!',
+            'You are fun!',
+            'A little cuddle?',
+            'Wheee!',
+        )))
 
     # --- Task 2.4 & 4.1 Context Menu and Action Handlers ---
     def contextMenuEvent(self, event):
@@ -1418,10 +1431,35 @@ class PetWindow(QWidget):
         super().closeEvent(event)
 
     def draw_speech_bubble(self, painter: QPainter, text: str):
-        """Draw a pixel-border bubble and a short wrapped typewriter line."""
-        lines = [text[i:i + 19] for i in range(0, min(len(text), 76), 19)] or ['']
-        width = min(max(40, self.width() - 4), max(84, max(len(line) for line in lines) * 5 + 16))
-        height = len(lines) * 12 + 14
+        """Draw a pixel-border bubble sized to its rendered, wrapped text."""
+        metrics = QFontMetrics(painter.font())
+        max_width = max(40, self.width() - 4)
+        max_text_width = max(24, max_width - 16)
+        words = str(text).split()
+        lines = []
+        current = ''
+        for word in words:
+            candidate = f'{current} {word}'.strip()
+            if current and metrics.horizontalAdvance(candidate) <= max_text_width:
+                current = candidate
+                continue
+            if current:
+                lines.append(current)
+            current = ''
+            # Also break unusually long words so no glyph can exceed the bubble.
+            for char in word:
+                if current and metrics.horizontalAdvance(current + char) > max_text_width:
+                    lines.append(current)
+                    current = char
+                else:
+                    current += char
+        if current or not lines:
+            lines.append(current)
+
+        line_height = max(12, metrics.height())
+        text_width = max(metrics.horizontalAdvance(line) for line in lines)
+        width = min(max_width, max(40, int(text_width + 16)))
+        height = len(lines) * line_height + 12
         x = max(2, min(self.offset_x + 5, self.width() - width - 2))
         y = max(2, self.offset_y - height - 12)
         edge = QColor(PALETTE['white'])
@@ -1440,4 +1478,4 @@ class PetWindow(QWidget):
         painter.fillRect(x + width - 6, y + height - 6, 3, 3, edge)
         painter.setPen(QColor(PALETTE['white']))
         for index, line in enumerate(lines):
-            painter.drawText(x + 8, y + 16 + index * 12, line)
+            painter.drawText(x + 8, y + 6 + metrics.ascent() + index * line_height, line)
