@@ -108,7 +108,7 @@ class SettingsDialog(QDialog):
         self.chk_typing.setChecked(bool(self.settings.get('typing_monitoring', True)))
         layout.addWidget(self.chk_typing)
 
-        self.chk_music = QCheckBox("Music session detection (approximate playback presence)")
+        self.chk_music = QCheckBox("Music reaction (system output level; not saved)")
         self.chk_music.setChecked(bool(self.settings.get('music_monitoring', True)))
         layout.addWidget(self.chk_music)
 

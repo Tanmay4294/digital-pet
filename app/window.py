@@ -132,7 +132,7 @@ class PetWindow(QWidget):
         self.typing_monitor = TypingMonitor(enabled=bool(self.settings.get('typing_monitoring', True)))
         self.typing_monitor.start()
         self.audio_monitor = AudioMonitor(
-            interval=2.0,
+            interval=0.02,
             enabled=bool(self.settings.get('music_monitoring', True)),
         )
         self.audio_monitor.start()
@@ -244,6 +244,8 @@ class PetWindow(QWidget):
         # Pomodoro, Deadlines, and Time-of-day
         self.focus_timer_minutes = max(1, min(180, int(self.settings.get('focus_timer_minutes', 25))))
         self.focus_timer = FocusTimer(focus_minutes=self.focus_timer_minutes)
+        self.timer_freakout_remaining = 0.0
+        self.timer_freakout_phase = 0.0
         self.deadlines: List[str] = list(self.settings.get('deadlines', []))
         self.falling_stars: List[FallingStarParticle] = []
         self.star_spawn_timer = 0.0
@@ -323,6 +325,7 @@ class PetWindow(QWidget):
         self.state_context['online'] = self.network_monitor.online
         self.state_context['typing_rate'] = self.typing_monitor.rate()
         self.state_context['music'] = self.audio_monitor.is_playing
+        self.state_context['music_level'] = self.audio_monitor.level
 
         # Poll completed downloads (stable file size check)
         self.download_watcher.poll_stable()
@@ -414,6 +417,9 @@ class PetWindow(QWidget):
 
         if self._level_up_timer > 0:
             self._level_up_timer = max(0.0, self._level_up_timer - dt)
+        if self.timer_freakout_remaining > 0.0:
+            self.timer_freakout_remaining = max(0.0, self.timer_freakout_remaining - dt)
+            self.timer_freakout_phase += dt * 36.0
         suppressed = bool(
             self.state_context.get('dnd')
             or self.state_context.get('fullscreen')
@@ -769,18 +775,28 @@ class PetWindow(QWidget):
         # Pomodoro focus/break completion check
         completed_mode = self.focus_timer.check_completed()
         if completed_mode == 'focus':
+            self.trigger_timer_freakout()
             apply_jump(self.cubes, impulse_y=-95.0)
-            for _ in range(16):
+            for _ in range(30):
                 self.confetti_particles.append(
-                    ConfettiParticle(x=self.offset_x + 44.0, y=self.offset_y, color=PALETTE['level_up'])
+                    ConfettiParticle(
+                        x=self.offset_x + random.uniform(12.0, 92.0),
+                        y=self.offset_y + random.uniform(-20.0, 35.0),
+                        color=random.choice((PALETTE['level_up'], PALETTE['cpu_panic'], PALETTE['click'])),
+                    )
                 )
             self.focus_timer.start_break()
             self.state_context['focus'] = True
         elif completed_mode == 'break':
+            self.trigger_timer_freakout()
             apply_jump(self.cubes, impulse_y=-75.0)
-            for _ in range(12):
+            for _ in range(24):
                 self.confetti_particles.append(
-                    ConfettiParticle(x=self.offset_x + 44.0, y=self.offset_y, color=PALETTE['focus_break_color'])
+                    ConfettiParticle(
+                        x=self.offset_x + random.uniform(12.0, 92.0),
+                        y=self.offset_y + random.uniform(-20.0, 35.0),
+                        color=random.choice((PALETTE['focus_break_color'], PALETTE['charging'], PALETTE['level_up'])),
+                    )
                 )
             self.state_context['focus'] = False
 
@@ -799,11 +815,16 @@ class PetWindow(QWidget):
 
         self.flash_phase += dt * 8.0
         self.offline_phase += dt * 3.5
-        self.music_phase += dt * 5.0
+        music_level = self.audio_monitor.level
+        self.music_phase += dt * (5.0 + music_level * 12.0)
 
         # Determine visual color based on state, click, and telemetry
         if self.is_dragging:
             set_cubes_color(self.cubes, PALETTE['drag'])
+        elif self.timer_freakout_remaining > 0.0:
+            freakout_colors = (PALETTE['cpu_panic'], PALETTE['click'], PALETTE['level_up'])
+            color_index = int(self.timer_freakout_phase * 0.35) % len(freakout_colors)
+            set_cubes_color(self.cubes, freakout_colors[color_index])
         elif self.click_cooldown <= 0:
             if self.state == State.DND:
                 set_cubes_color(self.cubes, PALETTE['gray'])
@@ -884,6 +905,15 @@ class PetWindow(QWidget):
             decay = math.exp(-5.0 * dt)
             self.drag_velocity_x *= decay
             self.drag_velocity_y *= decay
+        elif self.timer_freakout_remaining > 0.0 and self.state != State.HIDDEN:
+            # High-frequency, high-amplitude cube jitter makes timer completion unmistakable.
+            for index, cube in enumerate(self.cubes):
+                phase = self.timer_freakout_phase * 1.35 + index * 2.37
+                amplitude = 10.0 + 5.0 * abs(math.sin(phase * 0.23))
+                cube.x = cube.home_x + math.sin(phase) * amplitude
+                cube.y = cube.home_y + math.cos(phase * 1.13) * amplitude
+                cube.vx = 0.0
+                cube.vy = 0.0
         elif self.landing_elapsed < self.landing_duration:
             self.landing_elapsed = min(self.landing_duration, self.landing_elapsed + dt)
             min_y = min((c.home_y for c in self.cubes), default=0.0)
@@ -931,7 +961,7 @@ class PetWindow(QWidget):
         elif self.state == State.TYPING:
             apply_ripple(self.cubes, self.music_phase, speed=self.state_context.get('typing_rate', 0.0), dt=dt)
         elif self.state == State.MUSIC:
-            apply_equalizer_dance(self.cubes, self.music_phase, dt=dt)
+            apply_equalizer_dance(self.cubes, self.music_phase, intensity=music_level, dt=dt)
         elif self.state == State.REMINDER:
             r_type = self.state_context.get('reminder')
             if r_type == 'break':
@@ -961,6 +991,8 @@ class PetWindow(QWidget):
         self.last_tick_time = now
 
         # Update idle monitor and evaluate central state machine
+        self.state_context['music'] = self.audio_monitor.is_playing
+        self.state_context['music_level'] = self.audio_monitor.level
         if not self.is_dragging:
             current_idle = idle_seconds()
             self.state_context['idle_seconds'] = current_idle
@@ -1157,6 +1189,12 @@ class PetWindow(QWidget):
             self.focus_timer.reset('focus')
             self.focus_timer.start()
             self.state_context['focus'] = True
+
+    def trigger_timer_freakout(self):
+        """Play a prominent, short timer-finished reaction."""
+        self.timer_freakout_remaining = 5.0
+        self.timer_freakout_phase = 0.0
+        self.say("TIME'S UP!", lifetime=4.0)
 
     def stop_focus(self):
         """Stops and resets the focus timer."""

@@ -7,7 +7,7 @@ root = Path(SPECPATH)
 datas = [(str(root / 'assets' / 'icon.png'), 'assets'), (str(root / 'assets' / 'icon.ico'), 'assets')]
 binaries = []
 hiddenimports = []
-for package in ('pycaw',):
+for package in ('pycaw', 'soundcard'):
     package_datas, package_binaries, package_hidden = collect_all(package)
     datas += package_datas
     binaries += package_binaries

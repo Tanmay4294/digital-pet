@@ -26,6 +26,13 @@ try:
 except Exception:
     AudioUtilities = None
 
+try:
+    import numpy as _np
+    import soundcard as _soundcard
+except Exception:
+    _np = None
+    _soundcard = None
+
 BROWSER_PROCESSES: Set[str] = {
     'chrome.exe',
     'msedge.exe',
@@ -250,14 +257,30 @@ def audio_session_count() -> int:
         return 0
 
 
+def loopback_audio_level(samples) -> float:
+    """Convert one transient system-output sample block to normalized RMS intensity."""
+    if _np is None or samples is None:
+        return 0.0
+    try:
+        values = _np.asarray(samples, dtype=_np.float32)
+        if values.size == 0:
+            return 0.0
+        rms = float(_np.sqrt(_np.mean(_np.square(values))))
+        return max(0.0, min(1.0, rms * 8.0))
+    except Exception:
+        return 0.0
+
+
 class AudioMonitor:
-    """Background worker polling audio_session_count() so COM calls never block GUI."""
-    def __init__(self, interval: float = 2.0, enabled: bool = True):
+    """Sample loopback loudness off the GUI thread; retain only the current RMS level."""
+    def __init__(self, interval: float = 0.02, enabled: bool = True):
         self.interval = interval
         self.enabled = bool(enabled)
         self._lock = threading.Lock()
         self._active = False
         self._session_count = 0
+        self._level = 0.0
+        self._last_audio_time = 0.0
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
@@ -271,6 +294,31 @@ class AudioMonitor:
         with self._lock:
             return self._session_count
 
+    @property
+    def level(self) -> float:
+        with self._lock:
+            return self._level
+
+    @staticmethod
+    def _open_loopback_recorder():
+        if _soundcard is None:
+            return None, None
+        try:
+            speaker = _soundcard.default_speaker()
+            microphone = _soundcard.get_microphone(speaker.name, include_loopback=True)
+            context = microphone.recorder(samplerate=16000, blocksize=1024)
+            return context, context.__enter__()
+        except Exception:
+            return None, None
+
+    @staticmethod
+    def _close_loopback_recorder(context):
+        if context is not None:
+            try:
+                context.__exit__(None, None, None)
+            except Exception:
+                pass
+
     def _run(self):
         com_init = False
         try:
@@ -279,14 +327,53 @@ class AudioMonitor:
             com_init = True
         except Exception:
             pass
+        recorder_context, recorder = self._open_loopback_recorder()
+        last_session_poll = 0.0
+        last_device_refresh = time.monotonic()
         try:
             while not self._stop_event.is_set():
-                cnt = audio_session_count()
+                now = time.monotonic()
+                if recorder is not None and now - last_device_refresh >= 5.0:
+                    self._close_loopback_recorder(recorder_context)
+                    recorder_context, recorder = self._open_loopback_recorder()
+                    last_device_refresh = now
+
+                if recorder is None and now - last_device_refresh >= 2.0:
+                    recorder_context, recorder = self._open_loopback_recorder()
+                    last_device_refresh = now
+
+                level = 0.0
+                loopback_available = recorder is not None
+                if recorder is not None:
+                    try:
+                        # Audio frames are reduced to RMS immediately, then discarded.
+                        level = loopback_audio_level(recorder.record(numframes=1024))
+                    except Exception:
+                        self._close_loopback_recorder(recorder_context)
+                        recorder_context, recorder = None, None
+                        last_device_refresh = now
+
+                if now - last_session_poll >= 1.0:
+                    cnt = audio_session_count()
+                    last_session_poll = now
+                else:
+                    with self._lock:
+                        cnt = self._session_count
+
                 with self._lock:
                     self._session_count = cnt
-                    self._active = cnt > 0
+                    if loopback_available:
+                        if level >= 0.025:
+                            self._last_audio_time = now
+                        self._level = max(level, self._level * 0.82)
+                        self._active = now - self._last_audio_time < 0.45
+                    else:
+                        # Session presence remains a visible fallback if loopback cannot open.
+                        self._level = 0.35 if cnt > 0 else 0.0
+                        self._active = cnt > 0
                 self._stop_event.wait(self.interval)
         finally:
+            self._close_loopback_recorder(recorder_context)
             if com_init:
                 try:
                     import comtypes
@@ -311,6 +398,8 @@ class AudioMonitor:
         with self._lock:
             self._session_count = 0
             self._active = False
+            self._level = 0.0
+            self._last_audio_time = 0.0
 
     def set_enabled(self, enabled: bool):
         self.enabled = bool(enabled)

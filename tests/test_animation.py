@@ -1,6 +1,6 @@
 import pytest
 from app.cubes import Cube
-from app.animation import spring, apply_squash, apply_jump, set_cubes_color, PALETTE, EFFECTS, apply_effect, effect_state, apply_idle_face, SpeechBubble
+from app.animation import spring, apply_squash, apply_jump, set_cubes_color, PALETTE, EFFECTS, apply_effect, effect_state, apply_idle_face, SpeechBubble, apply_equalizer_dance
 
 def test_spring_convergence():
     c = Cube(home_x=0.0, home_y=0.0, x=0.0, y=0.0)
@@ -21,6 +21,15 @@ def test_spring_dt_clamping():
     spring(c, 100.0, 100.0, dt=1.0)
     assert not (c.x > 500.0 or c.y > 500.0)
     assert not (c.vx > 5000.0 or c.vy > 5000.0)
+
+
+def test_equalizer_bounce_grows_with_audio_level():
+    quiet = Cube(0.0, 0.0, 0.0, 0.0)
+    loud = Cube(0.0, 0.0, 0.0, 0.0)
+    apply_equalizer_dance([quiet], phase=1.5708, intensity=0.0, dt=0.016)
+    apply_equalizer_dance([loud], phase=1.5708, intensity=1.0, dt=0.016)
+    assert loud.y < quiet.y
+    assert loud.color == quiet.color
 
 def test_apply_squash_and_jump():
     cubes = [Cube(home_x=0.0, home_y=0.0, x=0.0, y=0.0, vy=0.0)]

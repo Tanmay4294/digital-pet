@@ -33,16 +33,16 @@ The first release build is an **onedir** bundle at `dist\CubePet\CubePet.exe`. D
 - Drag the pet to move it; click it to make it jump.
 - Right-click for Feed, Play, Timer, Settings, pause, and quit actions.
 - The tray menu supports show/hide, pause, Do Not Disturb, settings, restart, and quit.
-- Settings include size, walking speed, timer duration, startup, reminders, privacy-safe typing cadence, music-session detection, and optional active-window anchoring.
+- Settings include size, walking speed, timer duration, startup, reminders, privacy-safe typing cadence, optional system-audio level reactions, and active-window anchoring.
 - Pet needs, XP, level, and preferences are saved to `%APPDATA%\CubePet\settings.json`.
 
 ## Privacy
 
-Typing monitoring is optional. When enabled, the app keeps only recent monotonic keypress timestamps to estimate cadence; it discards key values and never stores or transmits typed text, passwords, or window titles. Active-window anchoring inspects visibility, style, size, and rectangle only; it does not read window titles. Audio-session detection uses pycaw session presence. It does not capture audio or calculate amplitude/FFT.
+Typing monitoring is optional. When enabled, the app keeps only recent monotonic keypress timestamps to estimate cadence; it discards key values and never stores or transmits typed text, passwords, or window titles. Active-window anchoring inspects visibility, style, size, and rectangle only; it does not read window titles. Optional music monitoring samples the default system output through WASAPI loopback on a worker thread, reduces each short-lived sample block to an RMS level, and immediately discards the samples. Audio is never saved or transmitted; disabling music monitoring stops capture.
 
 ## Known limitations
 
-- Music animation uses active audio session presence as an approximate playback signal. WASAPI loopback level capture is not implemented.
+- Music animation follows live loudness from the default output device; pycaw session presence provides a visible fallback if loopback cannot open.
 - Window edge anchoring is an approximation using a separate always-on-top window; it cannot truly mask the pet behind another window.
 - Windows battery, multi-monitor, DPI, sleep/resume, USB, download, and autostart behavior require manual Windows QA.
 - The project has no verified clean-machine run or published executable release yet.

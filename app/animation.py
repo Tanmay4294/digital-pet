@@ -413,15 +413,15 @@ def apply_ripple(cubes: List, phase: float, speed: float = 1.0, dt: float = 0.01
         spring(c, c.home_x, target_y, dt)
 
 
-def apply_equalizer_dance(cubes: List, phase: float, dt: float = 0.016):
+def apply_equalizer_dance(cubes: List, phase: float, intensity: float = 0.0, dt: float = 0.016):
     """
-    Applies rainbow equalizer colors by column and a rhythmic dance bounce.
-    Note: uses session-presence fallback timing unless WASAPI loopback RMS is provided.
+    Applies rainbow equalizer colors and a bounce scaled by live loopback RMS intensity.
     """
+    strength = max(0.0, min(1.0, float(intensity)))
     for c in cubes:
         col = int(c.home_x // 9) % len(RAINBOW_PALETTE)
         c.color = RAINBOW_PALETTE[col]
-        bounce = 4.0 * abs(sin(phase + col * 0.7))
+        bounce = (3.0 + 18.0 * strength) * abs(sin(phase + col * 0.7))
         spring(c, c.home_x, c.home_y - bounce, dt)
 
 

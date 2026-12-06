@@ -124,3 +124,17 @@ def test_window_startup_assembly_and_focus_toggle(qapp):
     assert window.focus_timer.seconds_left() == window.focus_timer.focus_duration
 
     window.close()
+
+
+def test_timer_finish_starts_visible_freakout(qapp, tmp_path):
+    window = PetWindow(settings_path=tmp_path / 'settings.json')
+    window.trigger_timer_freakout()
+    window.timer_freakout_phase = 0.0
+    for cube in window.cubes:
+        cube.x = cube.home_x
+        cube.y = cube.home_y
+    window.update_physics(dt=0.016)
+    assert 4.9 < window.timer_freakout_remaining <= 5.0
+    assert window.speech_bubble.text == "TIME'S UP!"
+    assert max(abs(cube.y - cube.home_y) for cube in window.cubes) >= 10.0
+    window.close()
