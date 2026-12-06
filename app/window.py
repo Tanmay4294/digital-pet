@@ -36,6 +36,8 @@ from app.animation import (
     LAPTOP_SHAPE,
     GLOBE_SHAPE,
     HEADPHONES_SHAPE,
+    apply_ripple,
+    apply_equalizer_dance,
 )
 from app.states import State, resolve, default_state_context
 from app.monitor import (
@@ -60,6 +62,8 @@ from app.integrations import (
     map_app_prop,
     is_fullscreen_active,
     DEFAULT_GAME_ALLOWLIST,
+    TypingMonitor,
+    AudioMonitor,
 )
 
 # Mini 5x5 pixel heart shape for click reaction
@@ -108,6 +112,16 @@ class PetWindow(QWidget):
         self._custom_cubes = cubes is not None
         self.settings = load_settings(self.settings_path)
         self.pet_size = max(6, min(14, int(self.settings.get('pet_size', 9))))
+
+        # Optional privacy-safe typing cadence and approximate audio session monitoring.
+        self.typing_monitor = TypingMonitor(enabled=bool(self.settings.get('typing_monitoring', True)))
+        self.typing_monitor.start()
+        self.audio_monitor = AudioMonitor(
+            interval=2.0,
+            enabled=bool(self.settings.get('music_monitoring', True)),
+        )
+        self.audio_monitor.start()
+        self.music_phase = 0.0
 
         # Data-driven cube particles
         self.cubes = cubes if cubes is not None else make_cubes(cell=self.pet_size)
@@ -242,6 +256,8 @@ class PetWindow(QWidget):
         self.state_context.update(snap)
         self.state_context['cpu_panic'] = self.is_cpu_panic
         self.state_context['online'] = self.network_monitor.online
+        self.state_context['typing_rate'] = self.typing_monitor.rate()
+        self.state_context['music'] = self.audio_monitor.is_playing
 
         # Poll completed downloads (stable file size check)
         self.download_watcher.poll_stable()
@@ -476,6 +492,7 @@ class PetWindow(QWidget):
 
         self.flash_phase += dt * 8.0
         self.offline_phase += dt * 3.5
+        self.music_phase += dt * 5.0
 
         # Determine visual color based on state, click, and telemetry
         if not self.is_dragging and self.click_cooldown <= 0:
@@ -500,6 +517,11 @@ class PetWindow(QWidget):
                     set_cubes_color(self.cubes, self.power_color)
             elif self.state == State.OFFLINE:
                 set_cubes_color(self.cubes, PALETTE['offline'])
+            elif self.state == State.TYPING:
+                set_cubes_color(self.cubes, '#16e0ff')
+            elif self.state == State.MUSIC:
+                # Session presence drives the dance; no audio amplitude is measured.
+                pass
             elif self.state == State.REMINDER:
                 r_type = self.state_context.get('reminder')
                 if r_type == 'break':
@@ -533,6 +555,10 @@ class PetWindow(QWidget):
                 spring(c, c.home_x * 0.9 + 4.0, c.home_y * 0.9 + 6.0, dt)
         elif self.state == State.SLEEP:
             self.advance_sleep(dt)
+        elif self.state == State.TYPING:
+            apply_ripple(self.cubes, self.music_phase, speed=self.state_context.get('typing_rate', 0.0), dt=dt)
+        elif self.state == State.MUSIC:
+            apply_equalizer_dance(self.cubes, self.music_phase, dt=dt)
         elif self.state == State.REMINDER:
             r_type = self.state_context.get('reminder')
             if r_type == 'break':
@@ -738,6 +764,8 @@ class PetWindow(QWidget):
             'level': self.level,
             'reminders': dict(self.reminders_enabled),
             'game_allowlist': sorted(self.game_allowlist),
+            'typing_monitoring': bool(self.typing_monitor.enabled),
+            'music_monitoring': bool(self.audio_monitor.enabled),
         }
         save_settings(data, path=self.settings_path)
 
@@ -753,6 +781,8 @@ class PetWindow(QWidget):
             'autostart': self.autostart,
             'deadlines': list(self.deadlines),
             'reminders': dict(self.reminders_enabled),
+            'typing_monitoring': bool(self.typing_monitor.enabled),
+            'music_monitoring': bool(self.audio_monitor.enabled),
         }
         dlg = SettingsDialog(self, snapshot)
         if dlg.exec():
@@ -762,6 +792,8 @@ class PetWindow(QWidget):
             self.set_dnd(updated['dnd'])
             self.deadlines = updated['deadlines']
             self.reminders_enabled = updated['reminders']
+            self.typing_monitor.set_enabled(updated['typing_monitoring'])
+            self.audio_monitor.set_enabled(updated['music_monitoring'])
             if updated['autostart'] != self.autostart:
                 self.autostart = updated['autostart']
                 try:
@@ -774,6 +806,8 @@ class PetWindow(QWidget):
             self.set_pet_size(snapshot['pet_size'])
             self.set_pet_speed(snapshot['speed'])
             self.set_dnd(snapshot['dnd'])
+            self.typing_monitor.set_enabled(snapshot['typing_monitoring'])
+            self.audio_monitor.set_enabled(snapshot['music_monitoring'])
 
     def toggle_pause(self):
         """Pauses or resumes pet autonomous movement."""
@@ -981,4 +1015,8 @@ class PetWindow(QWidget):
             self.network_monitor.stop()
         if hasattr(self, 'download_watcher') and self.download_watcher:
             self.download_watcher.stop()
+        if hasattr(self, 'typing_monitor') and self.typing_monitor:
+            self.typing_monitor.stop()
+        if hasattr(self, 'audio_monitor') and self.audio_monitor:
+            self.audio_monitor.stop()
         super().closeEvent(event)

@@ -33,6 +33,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
         'cyberpunk2077.exe',
     ],
     'typing_monitoring': True,
+    'music_monitoring': True,
 }
 
 

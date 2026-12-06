@@ -68,6 +68,14 @@ class SettingsDialog(QDialog):
         self.chk_autostart.setChecked(bool(self.settings.get('autostart', False)))
         layout.addWidget(self.chk_autostart)
 
+        self.chk_typing = QCheckBox("Typing cadence (counts key rate only; never logs keys)")
+        self.chk_typing.setChecked(bool(self.settings.get('typing_monitoring', True)))
+        layout.addWidget(self.chk_typing)
+
+        self.chk_music = QCheckBox("Music session detection (approximate playback presence)")
+        self.chk_music.setChecked(bool(self.settings.get('music_monitoring', True)))
+        layout.addWidget(self.chk_music)
+
         # Reminders options
         rem_row = QHBoxLayout()
         rem_opts = self.settings.get('reminders', {})
@@ -150,6 +158,8 @@ class SettingsDialog(QDialog):
             'speed': float(self.speed_slider.value()),
             'dnd': bool(self.chk_dnd.isChecked()),
             'autostart': bool(self.chk_autostart.isChecked()),
+            'typing_monitoring': bool(self.chk_typing.isChecked()),
+            'music_monitoring': bool(self.chk_music.isChecked()),
             'deadlines': deadlines,
             'reminders': {
                 'break': bool(self.chk_break.isChecked()),

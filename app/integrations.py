@@ -1,4 +1,7 @@
 import sys
+import threading
+import time
+from collections import deque
 from typing import Optional, Set, Tuple
 import psutil
 
@@ -12,6 +15,16 @@ else:
     win32con = None
     win32gui = None
     win32process = None
+
+try:
+    from pynput import keyboard as _pynput_keyboard
+except Exception:
+    _pynput_keyboard = None
+
+try:
+    from pycaw.pycaw import AudioUtilities
+except Exception:
+    AudioUtilities = None
 
 BROWSER_PROCESSES: Set[str] = {
     'chrome.exe',
@@ -131,3 +144,153 @@ def is_fullscreen_active() -> bool:
         return foreground_covers_monitor(monitor_rect, hwnd=hwnd)
     except Exception:
         return False
+
+
+# --- Task 5.3: Privacy-safe Typing Cadence Monitor ---
+press_times: deque = deque()
+_press_lock = threading.Lock()
+
+
+def on_press(key, clock_fn=time.monotonic):
+    """
+    Records only the monotonic timestamp of a keypress.
+    The key value itself is deliberately discarded (never logged or persisted).
+    """
+    del key  # privacy: discard key content immediately
+    now = clock_fn()
+    with _press_lock:
+        press_times.append(now)
+        while press_times and now - press_times[0] > 3.0:
+            press_times.popleft()
+
+
+def typing_rate(clock_fn=time.monotonic) -> float:
+    """Returns keys per second over the last 3-second rolling window."""
+    now = clock_fn()
+    with _press_lock:
+        while press_times and now - press_times[0] > 3.0:
+            press_times.popleft()
+        return len(press_times) / 3.0
+
+
+class TypingMonitor:
+    """Optional background keyboard listener that counts key timestamps only."""
+    def __init__(self, enabled: bool = True):
+        self.enabled = enabled
+        self._listener = None
+
+    def start(self):
+        if not self.enabled or _pynput_keyboard is None or self._listener is not None:
+            return
+        try:
+            self._listener = _pynput_keyboard.Listener(on_press=on_press)
+            self._listener.daemon = True
+            self._listener.start()
+        except Exception:
+            self._listener = None
+
+    def stop(self):
+        if self._listener is not None:
+            try:
+                self._listener.stop()
+            except Exception:
+                pass
+            self._listener = None
+
+    def set_enabled(self, enabled: bool):
+        self.enabled = bool(enabled)
+        if self.enabled:
+            self.start()
+        else:
+            self.stop()
+            with _press_lock:
+                press_times.clear()
+
+    def rate(self) -> float:
+        if not self.enabled:
+            return 0.0
+        return typing_rate()
+
+
+# --- Task 5.4: Audio Session Detection (pycaw fallback) ---
+def audio_session_count() -> int:
+    """
+    Approximate playback detection via pycaw active audio sessions (State == 1).
+    Does not measure audio amplitude/FFT (which requires WASAPI loopback).
+    """
+    if AudioUtilities is None:
+        return 0
+    try:
+        return sum(1 for s in AudioUtilities.GetAllSessions() if s.State == 1)
+    except Exception:
+        return 0
+
+
+class AudioMonitor:
+    """Background worker polling audio_session_count() so COM calls never block GUI."""
+    def __init__(self, interval: float = 2.0, enabled: bool = True):
+        self.interval = interval
+        self.enabled = bool(enabled)
+        self._lock = threading.Lock()
+        self._active = False
+        self._session_count = 0
+        self._stop_event = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    @property
+    def is_playing(self) -> bool:
+        with self._lock:
+            return self._active
+
+    @property
+    def session_count(self) -> int:
+        with self._lock:
+            return self._session_count
+
+    def _run(self):
+        com_init = False
+        try:
+            import comtypes
+            comtypes.CoInitialize()
+            com_init = True
+        except Exception:
+            pass
+        try:
+            while not self._stop_event.is_set():
+                cnt = audio_session_count()
+                with self._lock:
+                    self._session_count = cnt
+                    self._active = cnt > 0
+                self._stop_event.wait(self.interval)
+        finally:
+            if com_init:
+                try:
+                    import comtypes
+                    comtypes.CoUninitialize()
+                except Exception:
+                    pass
+
+    def start(self):
+        if not self.enabled:
+            return
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop_event.clear()
+        self._thread = threading.Thread(target=self._run, daemon=True, name="AudioMonitor")
+        self._thread.start()
+
+    def stop(self):
+        self._stop_event.set()
+        if self._thread is not None:
+            self._thread.join(timeout=0.5)
+            self._thread = None
+        with self._lock:
+            self._session_count = 0
+            self._active = False
+
+    def set_enabled(self, enabled: bool):
+        self.enabled = bool(enabled)
+        if self.enabled:
+            self.start()
+        else:
+            self.stop()

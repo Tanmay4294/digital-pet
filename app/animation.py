@@ -302,6 +302,38 @@ def apply_wave(cubes: List, amplitude: float = 12.0):
     for i, c in enumerate(cubes):
         c.vy -= amplitude * (1.0 + 0.3 * sin(i * 0.5)) * 5.0
 
+RAINBOW_PALETTE = [
+    '#ff304f',
+    '#f28a34',
+    '#ffd05a',
+    '#39e879',
+    '#16e0ff',
+    '#a46cdd',
+]
+
+
+def apply_ripple(cubes: List, phase: float, speed: float = 1.0, dt: float = 0.016):
+    """
+    Applies a light-blue key-rate ripple wave across cubes reacting to typing speed.
+    """
+    amp = min(8.0, 1.0 + max(0.0, speed) * 1.2)
+    for idx, c in enumerate(cubes):
+        target_y = c.home_y + amp * sin(phase - idx * 0.4)
+        spring(c, c.home_x, target_y, dt)
+
+
+def apply_equalizer_dance(cubes: List, phase: float, dt: float = 0.016):
+    """
+    Applies rainbow equalizer colors by column and a rhythmic dance bounce.
+    Note: uses session-presence fallback timing unless WASAPI loopback RMS is provided.
+    """
+    for c in cubes:
+        col = int(c.home_x // 9) % len(RAINBOW_PALETTE)
+        c.color = RAINBOW_PALETTE[col]
+        bounce = 4.0 * abs(sin(phase + col * 0.7))
+        spring(c, c.home_x, c.home_y - bounce, dt)
+
+
 def set_cubes_color(cubes: List, color: str):
     """
     Sets the color of all cubes.
