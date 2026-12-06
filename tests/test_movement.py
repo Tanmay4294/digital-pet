@@ -71,6 +71,10 @@ def test_click_distinct_from_drag(qapp):
 
 def test_drag_and_landing_squash(qapp):
     window = PetWindow()
+    for cube in window.cubes:
+        cube.x = cube.home_x
+        cube.y = cube.home_y
+        cube.vx = cube.vy = 0.0
     
     # Press
     press_event = QMouseEvent(
@@ -99,6 +103,8 @@ def test_drag_and_landing_squash(qapp):
     window.is_ram_burden = True
     window.update_physics(dt=0.016)
     assert all(c.color == PALETTE['drag'] for c in window.cubes)
+    # Cubes on the trailing side lag behind the cursor under spring physics.
+    assert window.cubes[0].x < window.cubes[0].home_x
     
     # Release after drag: triggers landing squash bounce, resets color to walk
     release_event = QMouseEvent(
@@ -115,6 +121,17 @@ def test_drag_and_landing_squash(qapp):
     assert window.cubes[0].color == PALETTE['walk']
     # Cube vertical velocity should reflect landing squash (positive downwards impulse)
     assert window.cubes[0].vy > 0
+
+    # The landing settle progresses from the top row toward the bottom row.
+    for cube in window.cubes:
+        cube.x = cube.home_x
+        cube.y = cube.home_y
+        cube.vx = cube.vy = 0.0
+    window.landing_elapsed = 0.40
+    window.update_physics(dt=0.016)
+    top = min(window.cubes, key=lambda cube: cube.home_y)
+    bottom = max(window.cubes, key=lambda cube: cube.home_y)
+    assert abs(bottom.y - bottom.home_y) > abs(top.y - top.home_y)
     
     window.close()
 

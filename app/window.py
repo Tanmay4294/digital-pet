@@ -252,6 +252,11 @@ class PetWindow(QWidget):
         self.is_dragging = False
         self.drag_threshold = 6  # pixels to distinguish click vs drag
         self.last_mouse_pos: Optional[QPoint] = None
+        self.drag_last_time: Optional[float] = None
+        self.drag_velocity_x = 0.0
+        self.drag_velocity_y = 0.0
+        self.landing_elapsed = 1.0
+        self.landing_duration = 0.62
 
         # Click & Heart reaction
         self.click_cooldown = 0.0
@@ -843,8 +848,55 @@ class PetWindow(QWidget):
             self.anchor_climb = False
             if self.windowOpacity() != 1.0:
                 self.setWindowOpacity(1.0)
+            velocity = math.hypot(self.drag_velocity_x, self.drag_velocity_y)
+            if velocity > 1.0 and self.cubes:
+                min_x = min(c.home_x for c in self.cubes)
+                max_x = max(c.home_x for c in self.cubes)
+                min_y = min(c.home_y for c in self.cubes)
+                max_y = max(c.home_y for c in self.cubes)
+                center_x = (min_x + max_x) * 0.5
+                center_y = (min_y + max_y) * 0.5
+                extent = max(1.0, math.hypot(max_x - min_x, max_y - min_y) * 0.5)
+                direction_x = self.drag_velocity_x / velocity
+                direction_y = self.drag_velocity_y / velocity
+                trail = min(18.0, velocity * 0.018)
+                for c in self.cubes:
+                    projection = ((c.home_x - center_x) * direction_x + (c.home_y - center_y) * direction_y) / extent
+                    trailing_weight = max(0.0, min(1.0, 0.5 - projection * 0.5))
+                    target_x = c.home_x - direction_x * trail * trailing_weight
+                    target_y = c.home_y - direction_y * trail * trailing_weight
+                    spring(c, target_x, target_y, dt, k=82.0, damping=13.0)
+            else:
+                for c in self.cubes:
+                    spring(c, c.home_x, c.home_y, dt, k=82.0, damping=13.0)
+            decay = math.exp(-5.0 * dt)
+            self.drag_velocity_x *= decay
+            self.drag_velocity_y *= decay
+        elif self.landing_elapsed < self.landing_duration:
+            self.landing_elapsed = min(self.landing_duration, self.landing_elapsed + dt)
+            min_y = min((c.home_y for c in self.cubes), default=0.0)
+            max_y = max((c.home_y for c in self.cubes), default=0.0)
+            center_y = (min_y + max_y) * 0.5
+            row_extent = max(1.0, max_y - min_y)
             for c in self.cubes:
-                spring(c, c.home_x, c.home_y, dt, k=90.0, damping=12.0)
+                row_progress = (c.home_y - min_y) / row_extent
+                elapsed = self.landing_elapsed
+                if elapsed < 0.10:
+                    target_y = center_y + (c.home_y - center_y) * 0.72 + 4.0
+                elif elapsed < 0.20:
+                    bounce = math.sin(math.pi * (elapsed - 0.10) / 0.10) * 5.0
+                    target_y = c.home_y - bounce
+                else:
+                    settle_start = 0.20 + row_progress * 0.24
+                    settle_elapsed = elapsed - settle_start
+                    if settle_elapsed < 0.0:
+                        target_y = c.home_y + 1.0
+                    elif settle_elapsed < 0.18:
+                        bounce = math.sin(math.pi * settle_elapsed / 0.18) * 2.0
+                        target_y = c.home_y - bounce
+                    else:
+                        target_y = c.home_y
+                spring(c, c.home_x, target_y, dt, k=100.0, damping=15.0)
         elif self.state == State.DND:
             # Gray compact DND posture
             for c in self.cubes:
@@ -938,6 +990,9 @@ class PetWindow(QWidget):
             self.drag_origin = e.globalPosition().toPoint() - self.pos()
             self.drag_start_global = e.globalPosition().toPoint()
             self.last_mouse_pos = e.globalPosition().toPoint()
+            self.drag_last_time = time.monotonic()
+            self.drag_velocity_x = 0.0
+            self.drag_velocity_y = 0.0
             self.is_dragging = False
 
     def mouseMoveEvent(self, e):
@@ -947,16 +1002,22 @@ class PetWindow(QWidget):
                 distance = (current_pos - self.drag_start_global).manhattanLength()
                 if distance >= self.drag_threshold:
                     self.is_dragging = True
+                    self.landing_elapsed = self.landing_duration
                     set_cubes_color(self.cubes, PALETTE['drag'])
 
             if self.is_dragging:
-                # Calculate mouse delta for inertia trailing effect on cubes (clamped)
+                # Smooth pointer velocity drives a restrained directional spring trail.
                 if self.last_mouse_pos is not None:
-                    dx = max(-20.0, min(float(current_pos.x() - self.last_mouse_pos.x()), 20.0))
-                    dy = max(-20.0, min(float(current_pos.y() - self.last_mouse_pos.y()), 20.0))
-                    for c in self.cubes:
-                        c.vx -= dx * 2.0
-                        c.vy -= dy * 2.0
+                    now = time.monotonic()
+                    sample_dt = max(0.008, min(0.08, now - (self.drag_last_time or now)))
+                    dx = float(current_pos.x() - self.last_mouse_pos.x())
+                    dy = float(current_pos.y() - self.last_mouse_pos.y())
+                    target_vx = max(-1200.0, min(1200.0, dx / sample_dt))
+                    target_vy = max(-1200.0, min(1200.0, dy / sample_dt))
+                    blend = 1.0 - math.exp(-18.0 * sample_dt)
+                    self.drag_velocity_x += (target_vx - self.drag_velocity_x) * blend
+                    self.drag_velocity_y += (target_vy - self.drag_velocity_y) * blend
+                    self.drag_last_time = now
                 self.last_mouse_pos = current_pos
                 self.move(current_pos - self.drag_origin)
 
@@ -965,6 +1026,9 @@ class PetWindow(QWidget):
             if self.is_dragging:
                 # Drag end: trigger landing squash bounce
                 self.is_dragging = False
+                self.landing_elapsed = 0.0
+                self.drag_velocity_x = 0.0
+                self.drag_velocity_y = 0.0
                 if self.edge_anchor_enabled:
                     self.foreground_rect = eligible_foreground_window()
                     self.update_edge_anchor_target()
@@ -980,6 +1044,7 @@ class PetWindow(QWidget):
             self.drag_origin = None
             self.drag_start_global = None
             self.last_mouse_pos = None
+            self.drag_last_time = None
 
     def on_pet_clicked(self):
         """React to user click: pink color, jump spring, and floating heart."""
