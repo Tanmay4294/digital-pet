@@ -24,6 +24,14 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
         'water': True,
         'eyes': True,
     },
+    'game_allowlist': [
+        'steam.exe',
+        'valorant.exe',
+        'minecraft.exe',
+        'cs2.exe',
+        'eldenring.exe',
+        'cyberpunk2077.exe',
+    ],
     'typing_monitoring': True,
 }
 

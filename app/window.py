@@ -33,6 +33,9 @@ from app.animation import (
     EYE_SHAPE,
     MOON_SHAPE,
     DEADLINE_SHAPE,
+    LAPTOP_SHAPE,
+    GLOBE_SHAPE,
+    HEADPHONES_SHAPE,
 )
 from app.states import State, resolve, default_state_context
 from app.monitor import (
@@ -52,6 +55,12 @@ from app.timers import (
     is_late_night,
 )
 from app.persistence import load_settings, save as save_settings, PATH as SETTINGS_PATH
+from app.integrations import (
+    active_process_name,
+    map_app_prop,
+    is_fullscreen_active,
+    DEFAULT_GAME_ALLOWLIST,
+)
 
 # Mini 5x5 pixel heart shape for click reaction
 HEART_SHAPE = [
@@ -176,6 +185,10 @@ class PetWindow(QWidget):
         self.startup_greeting_timer = 2.0
         apply_assemble(self.cubes, spread=30.0)
 
+        # Foreground App & Fullscreen state
+        self.game_allowlist = set(self.settings.get('game_allowlist', DEFAULT_GAME_ALLOWLIST))
+        self.active_app_prop: Optional[str] = None
+
         # Drag & Click state
         self.drag_origin: Optional[QPoint] = None
         self.drag_start_global: Optional[QPoint] = None
@@ -269,6 +282,11 @@ class PetWindow(QWidget):
                     )
             elif r_type == 'break':
                 apply_jump(self.cubes, impulse_y=-55.0)
+
+        # Foreground app context & fullscreen detection
+        proc = active_process_name()
+        self.active_app_prop = map_app_prop(proc, self.game_allowlist)
+        self.state_context['fullscreen'] = is_fullscreen_active()
 
     def trigger_overlay_event(self, event_type: str):
         """Plays a short-lived overlay event (download, usb_plug, usb_unplug)."""
@@ -562,6 +580,7 @@ class PetWindow(QWidget):
             self.hide()
         elif old_state == State.HIDDEN:
             self.show()
+            apply_assemble(self.cubes, spread=28.0)
 
         # Entering Sleep: clear old particles, start loaf
         if new_state == State.SLEEP:
@@ -718,6 +737,7 @@ class PetWindow(QWidget):
             'xp': self.xp,
             'level': self.level,
             'reminders': dict(self.reminders_enabled),
+            'game_allowlist': sorted(self.game_allowlist),
         }
         save_settings(data, path=self.settings_path)
 
@@ -912,6 +932,24 @@ class PetWindow(QWidget):
                                 painter.fillRect(int(dx_base + dx * d_cell), int(dy_base + dy * d_cell), d_cell, d_cell, d_color)
             except ValueError:
                 pass
+
+        # Draw active foreground app prop (laptop, globe, headphones)
+        if self.active_app_prop and self.state not in (State.HIDDEN, State.DND, State.SLEEP, State.OFFLINE, State.REMINDER):
+            prop_map = {
+                'laptop': (LAPTOP_SHAPE, '#369cf5'),
+                'globe': (GLOBE_SHAPE, '#16e0ff'),
+                'headphones': (HEADPHONES_SHAPE, '#ae76ff'),
+            }
+            if self.active_app_prop in prop_map:
+                a_shape, a_hex = prop_map[self.active_app_prop]
+                a_color = QColor(a_hex)
+                a_cell = 3
+                ax_base = self.offset_x - 24
+                ay_base = self.offset_y + 24
+                for ay, arow in enumerate(a_shape):
+                    for ax, ach in enumerate(arow):
+                        if ach == '#':
+                            painter.fillRect(int(ax_base + ax * a_cell), int(ay_base + ay * a_cell), a_cell, a_cell, a_color)
 
         # Draw each particle cube
         cube_size = max(2, self.pet_size - 1)

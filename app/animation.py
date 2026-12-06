@@ -117,6 +117,31 @@ DEADLINE_SHAPE = [
     "#####",
 ]
 
+# Pixel laptop for VS Code / coding apps
+LAPTOP_SHAPE = [
+    " #### ",
+    " #  # ",
+    " #### ",
+    "######",
+]
+
+# Pixel globe for web browsers
+GLOBE_SHAPE = [
+    " ### ",
+    "# # #",
+    "#####",
+    "# # #",
+    " ### ",
+]
+
+# Pixel headphones for games / music
+HEADPHONES_SHAPE = [
+    " ### ",
+    "#   #",
+    "#   #",
+    "## ##",
+]
+
 class FallingStarParticle:
     """Late-night falling star particle."""
     def __init__(self, x: float, y: float, color: str = '#a8b5ff'):
