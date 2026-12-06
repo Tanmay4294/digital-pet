@@ -233,7 +233,8 @@ class PetWindow(QWidget):
         self.reminder_phase = 0.0
 
         # Pomodoro, Deadlines, and Time-of-day
-        self.focus_timer = FocusTimer()
+        self.focus_timer_minutes = max(1, min(180, int(self.settings.get('focus_timer_minutes', 25))))
+        self.focus_timer = FocusTimer(focus_minutes=self.focus_timer_minutes)
         self.deadlines: List[str] = list(self.settings.get('deadlines', []))
         self.falling_stars: List[FallingStarParticle] = []
         self.star_spawn_timer = 0.0
@@ -1003,13 +1004,13 @@ class PetWindow(QWidget):
         menu.addAction('Play', self.play_with_pet)
 
         if self.focus_timer.running:
-            menu.addAction('Pause Pomodoro', self.start_focus)
-            menu.addAction('Stop Pomodoro', self.stop_focus)
+            menu.addAction('Pause Timer', self.start_focus)
+            menu.addAction('Stop Timer', self.stop_focus)
         elif 0 < self.focus_timer.seconds_left() < self.focus_timer.total_duration:
-            menu.addAction('Resume Pomodoro', self.start_focus)
-            menu.addAction('Stop Pomodoro', self.stop_focus)
+            menu.addAction('Resume Timer', self.start_focus)
+            menu.addAction('Stop Timer', self.stop_focus)
         else:
-            menu.addAction('Start Pomodoro', self.start_focus)
+            menu.addAction('Start Timer', self.start_focus)
 
         menu.addAction('Settings', self.open_settings)
         menu.addSeparator()
@@ -1034,7 +1035,7 @@ class PetWindow(QWidget):
         self.on_pet_clicked()
 
     def start_focus(self):
-        """Starts, pauses, or resumes the Pomodoro focus/break timer."""
+        """Starts, pauses, or resumes the focus timer."""
         if self.focus_timer.running:
             self.focus_timer.pause()
             self.state_context['focus'] = False
@@ -1047,7 +1048,7 @@ class PetWindow(QWidget):
             self.state_context['focus'] = True
 
     def stop_focus(self):
-        """Stops and resets the Pomodoro timer."""
+        """Stops and resets the focus timer."""
         self.focus_timer.reset('focus')
         self.state_context['focus'] = False
 
@@ -1085,6 +1086,7 @@ class PetWindow(QWidget):
             'pet_size': self.pet_size,
             'keep_still': bool(self.is_paused),
             'speed': self.base_speed,
+            'focus_timer_minutes': self.focus_timer_minutes,
             'dnd': bool(self.state_context.get('dnd', False)),
             'autostart': self.autostart,
             'deadlines': list(self.deadlines),
@@ -1111,6 +1113,7 @@ class PetWindow(QWidget):
             'pet_size': self.pet_size,
             'keep_still': bool(self.is_paused),
             'speed': self.base_speed,
+            'focus_timer_minutes': self.focus_timer_minutes,
             'dnd': bool(self.state_context.get('dnd', False)),
             'autostart': self.autostart,
             'deadlines': list(self.deadlines),
@@ -1124,6 +1127,10 @@ class PetWindow(QWidget):
             updated = dlg.collect_settings()
             self.set_pet_size(updated['pet_size'])
             self.set_pet_speed(updated['speed'])
+            self.focus_timer_minutes = max(1, min(180, int(updated['focus_timer_minutes'])))
+            self.focus_timer.focus_duration = self.focus_timer_minutes * 60.0
+            if not self.focus_timer.running and self.focus_timer.mode == 'focus':
+                self.focus_timer.reset('focus')
             self.set_dnd(updated['dnd'])
             self.set_keep_still(updated['keep_still'])
             self.deadlines = updated['deadlines']
@@ -1262,14 +1269,24 @@ class PetWindow(QWidget):
                                 r_color
                             )
 
-        # Draw Pomodoro shrinking cube ring
+        # Draw the timer ring centered on the pet's cube-grid bounds.
         if self.focus_timer.running or (0 < self.focus_timer.seconds_left() < self.focus_timer.total_duration):
             ring_slots = 24
             lit_slots = math.ceil(ring_slots * self.focus_timer.progress())
             ring_color = QColor(PALETTE['focus'] if self.focus_timer.mode == 'focus' else PALETTE['focus_break_color'])
-            cx = self.offset_x + 48
-            cy = self.offset_y + 28
-            radius = 48.0
+            if self.cubes:
+                min_x = min(c.home_x for c in self.cubes)
+                max_x = max(c.home_x for c in self.cubes) + max(1, self.pet_size - 1)
+                min_y = min(c.home_y for c in self.cubes)
+                max_y = max(c.home_y for c in self.cubes) + max(1, self.pet_size - 1)
+                cx = self.offset_x + (min_x + max_x) / 2
+                cy = self.offset_y + (min_y + max_y) / 2
+                pet_extent = max(max_x - min_x, max_y - min_y)
+                radius = max(20.0, min(40.0, pet_extent / 2 + 10.0))
+            else:
+                cx = self.offset_x + 45
+                cy = self.offset_y + 27
+                radius = 32.0
             for i in range(lit_slots):
                 angle = -math.pi / 2 + (2 * math.pi * i / ring_slots)
                 rx = int(cx + math.cos(angle) * radius)

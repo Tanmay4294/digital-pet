@@ -12,6 +12,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     'pet_size': 9,
     'keep_still': False,
     'speed': 48.0,
+    'focus_timer_minutes': 25,
     'dnd': False,
     'autostart': False,
     'deadlines': [],

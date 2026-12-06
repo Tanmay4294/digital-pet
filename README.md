@@ -31,9 +31,9 @@ The first release build is an **onedir** bundle at `dist\CubePet\CubePet.exe`. D
 ## Controls and settings
 
 - Drag the pet to move it; click it to make it jump.
-- Right-click for Feed, Play, Pomodoro, Settings, pause, and quit actions.
+- Right-click for Feed, Play, Timer, Settings, pause, and quit actions.
 - The tray menu supports show/hide, pause, Do Not Disturb, settings, restart, and quit.
-- Settings include size, walking speed, startup, reminders, privacy-safe typing cadence, music-session detection, and optional active-window anchoring.
+- Settings include size, walking speed, timer duration, startup, reminders, privacy-safe typing cadence, music-session detection, and optional active-window anchoring.
 - Pet needs, XP, level, and preferences are saved to `%APPDATA%\CubePet\settings.json`.
 
 ## Privacy

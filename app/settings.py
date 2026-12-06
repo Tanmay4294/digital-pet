@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QPushButton,
+    QSpinBox,
     QSlider,
     QVBoxLayout,
 )
@@ -37,6 +38,10 @@ class SettingsDialog(QDialog):
                 background-color: #1b1b1b; color: #f2f2f2;
                 border: 1px solid #555; selection-background-color: #315d68;
                 padding: 4px;
+            }
+            QSpinBox {
+                background-color: #1b1b1b; color: #f2f2f2;
+                border: 1px solid #555; padding: 4px;
             }
             QLineEdit::placeholder { color: #aaa; }
             QPushButton {
@@ -75,6 +80,12 @@ class SettingsDialog(QDialog):
         speed_row.addWidget(self.speed_label)
         form.addRow("Walk Speed:", speed_row)
         self.speed_slider.valueChanged.connect(self._on_speed_changed)
+
+        self.timer_minutes = QSpinBox()
+        self.timer_minutes.setRange(1, 180)
+        self.timer_minutes.setSuffix(" min")
+        self.timer_minutes.setValue(max(1, min(180, int(self.settings.get('focus_timer_minutes', 25)))))
+        form.addRow("Timer duration:", self.timer_minutes)
 
         layout.addLayout(form)
 
@@ -189,6 +200,7 @@ class SettingsDialog(QDialog):
         return {
             'pet_size': int(self.size_slider.value()),
             'speed': float(self.speed_slider.value()),
+            'focus_timer_minutes': int(self.timer_minutes.value()),
             'dnd': bool(self.chk_dnd.isChecked()),
             'autostart': bool(self.chk_autostart.isChecked()),
             'keep_still': bool(self.chk_keep_still.isChecked()),
