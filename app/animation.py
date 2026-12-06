@@ -436,7 +436,9 @@ def apply_equalizer_dance(cubes: List, phase: float, intensity: float = 0.0, dt:
             # passages keep the same gentle column motion at lower amplitude.
             shake_phase = phase * 4.2 + index * 2.4 + col * 0.9
             shake = sin(shake_phase) * (1.0 + 13.0 * beat_strength)
-            side_bounce = sin(phase * 1.7) * (1.3 + 1.8 * strength)
+            # A slower, wider shared sway moves the whole pet left and right
+            # like a dance, instead of reading as a tiny per-cube twitch.
+            side_bounce = sin(phase * 0.65) * (12.0 + 2.0 * strength)
             target_y = center + (cube.home_y - center) * stretch + bounce + shake
             target_x = cube.home_x + side_bounce + sin(shake_phase * 0.83) * beat_strength * 5.0
             spring(cube, target_x, target_y, dt, k=240.0, damping=14.0)
