@@ -821,9 +821,9 @@ class PetWindow(QWidget):
         music_beat = self.audio_monitor.beat
         self.music_phase += dt * (5.0 + music_level * 12.0)
         if self.audio_monitor.is_playing:
-            # Keep horizontal travel steady even when the audio is quiet;
-            # beat strength controls only the height of each jump.
-            self.music_dance_phase += dt * 3.8
+            # Beat energy speeds up the shared X/Y dance arc; quiet passages
+            # keep a slower, steady sway.
+            self.music_dance_phase += dt * (2.2 + music_beat * 8.5)
 
         # Determine visual color based on state, click, and telemetry
         if self.is_dragging:
