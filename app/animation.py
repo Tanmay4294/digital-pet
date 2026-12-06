@@ -437,11 +437,14 @@ def apply_equalizer_dance(cubes: List, phase: float, intensity: float = 0.0, dt:
             shake_phase = phase * 4.2 + index * 2.4 + col * 0.9
             shake = sin(shake_phase) * (0.35 + 25.0 * beat_strength)
             # Trace an upper semicircle in each direction: land at each side,
-            # then lift through the middle as the pet travels across.
+            # then lift through the middle as the pet travels across. Scale
+            # both axes together so quiet beats stay calm and strong beats
+            # produce a broader, higher jump.
             sway_phase = phase * 0.65 if dance_phase is None else dance_phase
-            dance_span = 12.0 + 2.0 * strength
+            dance_scale = 0.12 + 0.88 * beat_strength
+            dance_span = (12.0 + 2.0 * strength) * dance_scale
             side_bounce = cos(sway_phase) * dance_span
-            dance_jump = -abs(sin(sway_phase)) * (15.0 + 2.0 * strength) * beat_strength
+            dance_jump = -abs(sin(sway_phase)) * (15.0 + 2.0 * strength) * dance_scale
             target_y = center + (cube.home_y - center) * stretch + bounce + shake + dance_jump
             target_x = cube.home_x + side_bounce + sin(shake_phase * 0.83) * beat_strength * 5.0
             spring(cube, target_x, target_y, dt, k=240.0, damping=14.0)
