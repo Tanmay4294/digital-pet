@@ -271,6 +271,31 @@ def loopback_audio_level(samples) -> float:
         return 0.0
 
 
+def loopback_audio_bands(samples, sample_rate: int = 44100):
+    """Return normalized bass (20–250 Hz) and treble (6–20 kHz) energy."""
+    if _np is None or samples is None:
+        return 0.0, 0.0
+    try:
+        values = _np.asarray(samples, dtype=_np.float32)
+        if values.size == 0:
+            return 0.0, 0.0
+        mono = values.mean(axis=1) if values.ndim > 1 else values
+        spectrum = _np.abs(_np.fft.rfft(mono * _np.hanning(len(mono)))) ** 2
+        frequencies = _np.fft.rfftfreq(len(mono), d=1.0 / sample_rate)
+        total = float(spectrum.sum())
+        if total <= 1e-12:
+            return 0.0, 0.0
+        rms_level = loopback_audio_level(values)
+        bass_power = float(spectrum[(frequencies >= 20) & (frequencies < 250)].sum())
+        treble_power = float(spectrum[(frequencies >= 6000) & (frequencies <= 20000)].sum())
+        return (
+            rms_level * min(1.0, max(0.0, bass_power / total) ** 0.5),
+            rms_level * min(1.0, max(0.0, treble_power / total) ** 0.5),
+        )
+    except Exception:
+        return 0.0, 0.0
+
+
 class AudioMonitor:
     """Sample loopback loudness off the GUI thread; retain only the current RMS level."""
     def __init__(self, interval: float = 0.02, enabled: bool = True):
@@ -281,6 +306,8 @@ class AudioMonitor:
         self._session_count = 0
         self._level = 0.0
         self._beat = 0.0
+        self._bass_level = 0.0
+        self._treble_level = 0.0
         self._last_audio_time = 0.0
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -313,7 +340,7 @@ class AudioMonitor:
         try:
             speaker = _soundcard.default_speaker()
             microphone = _soundcard.get_microphone(speaker.name, include_loopback=True)
-            context = microphone.recorder(samplerate=16000, blocksize=1024)
+            context = microphone.recorder(samplerate=44100, blocksize=2048)
             return context, context.__enter__()
         except Exception:
             return None, None
@@ -350,11 +377,15 @@ class AudioMonitor:
                     last_device_refresh = now
 
                 level = 0.0
+                bass_level = 0.0
+                treble_level = 0.0
                 loopback_available = recorder is not None
                 if recorder is not None:
                     try:
                         # Audio frames are reduced to RMS immediately, then discarded.
-                        level = loopback_audio_level(recorder.record(numframes=1024))
+                        samples = recorder.record(numframes=2048)
+                        level = loopback_audio_level(samples)
+                        bass_level, treble_level = loopback_audio_bands(samples)
                     except Exception:
                         self._close_loopback_recorder(recorder_context)
                         recorder_context, recorder = None, None
@@ -371,13 +402,19 @@ class AudioMonitor:
                     self._session_count = cnt
                     if loopback_available:
                         previous_level = self._level
+                        previous_bass = self._bass_level
+                        previous_treble = self._treble_level
                         if level >= 0.025:
                             self._last_audio_time = now
                         self._level = max(level, self._level * 0.82)
+                        self._bass_level = bass_level
+                        self._treble_level = treble_level
                         # Preserve each short RMS block's attack as a beat pulse.
                         # The exponential tail lets the UI consume it smoothly.
                         rise = max(0.0, level - previous_level)
-                        pulse = min(1.0, rise * 8.0) ** 1.3
+                        bass_rise = max(0.0, bass_level - previous_bass)
+                        treble_rise = max(0.0, treble_level - previous_treble)
+                        pulse = min(1.0, max(rise * 8.0, bass_rise * 10.0, treble_rise * 10.0)) ** 1.3
                         self._beat = max(pulse, self._beat * 0.84)
                         self._active = now - self._last_audio_time < 0.15
                     else:
@@ -414,6 +451,8 @@ class AudioMonitor:
             self._active = False
             self._level = 0.0
             self._beat = 0.0
+            self._bass_level = 0.0
+            self._treble_level = 0.0
             self._last_audio_time = 0.0
 
     def set_enabled(self, enabled: bool):
