@@ -1,6 +1,6 @@
 import pytest
 from app.cubes import Cube
-from app.animation import spring, apply_squash, apply_jump, set_cubes_color, PALETTE, EFFECTS, apply_effect, effect_state
+from app.animation import spring, apply_squash, apply_jump, set_cubes_color, PALETTE, EFFECTS, apply_effect, effect_state, apply_idle_face, SpeechBubble
 
 def test_spring_convergence():
     c = Cube(home_x=0.0, home_y=0.0, x=0.0, y=0.0)
@@ -53,3 +53,17 @@ def test_effect_state_is_composable():
     callback = effect_state('burst', cubes, intensity=2.0)
     callback()
     assert cubes[0].vx == 0.0  # One cube is its own center; callback ran safely.
+
+def test_idle_face_applies_subtle_bob_and_look():
+    cubes = [Cube(30.0, 30.0, 30.0, 30.0)]
+    apply_idle_face(cubes, phase=1.0, look_direction=1, dt=0.016)
+    assert cubes[0].x > 30.0
+    assert cubes[0].y > 30.0
+
+def test_speech_bubble_reveals_text_over_time():
+    bubble = SpeechBubble('Hello', lifetime=3.0, chars_per_second=2.0)
+    assert bubble.visible_text == ''
+    bubble.update(1.5)
+    assert bubble.visible_text == 'Hel'
+    assert bubble.update(0.5)
+    assert bubble.visible_text == 'Hell'

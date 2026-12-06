@@ -89,6 +89,64 @@ def test_context_menu_actions(qapp):
 
     window.close()
 
+def test_growth_rebuild_adds_cubes_and_stays_on_screen(qapp):
+    window = PetWindow()
+    old_count = len(window.cubes)
+    window.stats.add_xp(300)
+    window._sync_stats()
+    window.rebuild_growth_grid()
+    assert len(window.cubes) > old_count
+    screen = window.screen()
+    if screen:
+        area = screen.availableGeometry()
+        assert window.width() <= area.width()
+        assert window.height() <= area.height()
+    window.close()
+
+def test_startup_greeting_and_speech_bubble(qapp):
+    window = PetWindow()
+    window.startup_greeting_timer = 0.01
+    window.startup_greeting_shown = False
+    window.update_physics(0.02)
+    assert window.speech_bubble is not None
+    assert window.startup_greeting_shown
+    window.close()
+
+def test_context_menu_uses_white_panel_and_repaint_timer(qapp, monkeypatch):
+    from PySide6.QtGui import QContextMenuEvent
+    window = PetWindow()
+    captured = {}
+
+    class MenuProbe:
+        def __init__(self, parent=None):
+            self.style = ''
+            self.about_to_hide = None
+        def setStyleSheet(self, value):
+            self.style = value
+        def addAction(self, *args):
+            return None
+        def addSeparator(self):
+            return None
+        @property
+        def aboutToHide(self):
+            class Signal:
+                def connect(inner_self, callback):
+                    self.about_to_hide = callback
+            return Signal()
+        def exec(self, _pos):
+            captured['style'] = self.style
+            captured['open'] = window.menu_panel_open
+            captured['timer'] = window.menu_repaint_timer.isActive()
+            self.about_to_hide()
+
+    monkeypatch.setattr('app.window.QMenu', MenuProbe)
+    event = QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(10, 10), QPoint(20, 20))
+    window.contextMenuEvent(event)
+    assert '#ffffff' in captured['style']
+    assert captured['open'] and captured['timer']
+    assert not window.menu_panel_open and not window.menu_repaint_timer.isActive()
+    window.close()
+
 def test_telemetry_visual_reaction(qapp):
     window = PetWindow()
     window.base_speed = 48.0

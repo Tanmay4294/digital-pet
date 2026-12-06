@@ -9,7 +9,6 @@ from PySide6.QtCore import Qt, QPoint, QTimer
 from PySide6.QtGui import QPainter, QColor
 
 from app.cubes import make_cubes, Cube
-from app.cubes import SHAPE as PET_SHAPE
 from app.animation import (
     PALETTE,
     spring,
@@ -41,6 +40,8 @@ from app.animation import (
     apply_ripple,
     apply_equalizer_dance,
     apply_morph,
+    SpeechBubble,
+    apply_idle_face,
 )
 from app.states import State, resolve, default_state_context
 from app.monitor import (
@@ -105,6 +106,10 @@ class PetWindow(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setWindowTitle("Digital Cube Pet")
         self.resize(180, 160)
+        self.menu_panel_open = False
+        self.menu_repaint_timer = QTimer(self)
+        self.menu_repaint_timer.setInterval(80)
+        self.menu_repaint_timer.timeout.connect(self.update)
 
         # Position above taskbar
         primary_screen = QApplication.primaryScreen()
@@ -127,6 +132,14 @@ class PetWindow(QWidget):
         )
         self.audio_monitor.start()
         self.music_phase = 0.0
+        self.idle_phase = 0.0
+        self.blink_timer = random.uniform(2.5, 5.0)
+        self.blink_remaining = 0.0
+        self.look_direction = 1
+        self.look_timer = random.uniform(1.5, 3.5)
+        self.yawn_remaining = 0.0
+        self.speech_bubble: Optional[SpeechBubble] = None
+        self.last_speech_time = 0.0
 
         # Data-driven cube particles
         self.cubes = cubes if cubes is not None else make_cubes(cell=self.pet_size)
@@ -150,6 +163,7 @@ class PetWindow(QWidget):
             energy=self.settings.get('energy', 80.0),
             xp=self.settings.get('xp', 0),
         )
+        self._grid_growth_level = self.stats.level
         saved_level = max(1, int(self.settings.get('level', self.stats.level)))
         if self.stats.level < saved_level:
             self.stats.xp = max(self.stats.xp, (saved_level - 1) ** 2 * 100)
@@ -228,6 +242,7 @@ class PetWindow(QWidget):
         self.falling_stars: List[FallingStarParticle] = []
         self.star_spawn_timer = 0.0
         self.startup_greeting_timer = 2.0
+        self.startup_greeting_shown = False
         apply_assemble(self.cubes, spread=30.0)
 
         # Foreground App & Fullscreen state
@@ -339,6 +354,9 @@ class PetWindow(QWidget):
                     )
             elif r_type == 'break':
                 apply_jump(self.cubes, impulse_y=-55.0)
+                # A gentle landing tap accompanies the stretch reminder.
+                self.break_tap_remaining = 0.28
+                self.say('Time for a short break!')
 
         # Foreground app context & fullscreen detection
         proc = active_process_name()
@@ -409,10 +427,25 @@ class PetWindow(QWidget):
             if self.random_event_timer <= 0 and self.random_event is None and self._level_up_timer <= 0:
                 self.start_random_event()
 
+        if self.anchor_climb:
+            # Approximate peeking by fading the center as the pet reaches the title edge.
+            target = self.anchor_target
+            if target is not None and abs(self.y() - target.y()) <= 18:
+                self.setWindowOpacity(0.82)
+            else:
+                self.setWindowOpacity(1.0)
+        elif self.windowOpacity() != 1.0:
+            self.setWindowOpacity(1.0)
+
     def on_level_up(self):
         self._level_up_timer = 2.5
         set_cubes_color(self.cubes, PALETTE['level_up'])
         apply_morph(self.cubes, intensity=8.0)
+        old_count = len(self.cubes)
+        self.rebuild_growth_grid()
+        if len(self.cubes) > old_count:
+            apply_assemble(self.cubes, spread=10.0)
+        self.say(f"Level {self.stats.level}!")
         for _ in range(18):
             self.confetti_particles.append(
                 ConfettiParticle(x=self.offset_x + 44.0, y=self.offset_y, color=PALETTE['level_up'])
@@ -429,6 +462,63 @@ class PetWindow(QWidget):
         else:
             self.state_context['random_standing_sleep'] = True
 
+    def say(self, text: str, lifetime: float = 4.0):
+        self.speech_bubble = SpeechBubble(text, lifetime=lifetime)
+
+    def rebuild_growth_grid(self):
+        """Increase procedural grid spacing by level while clamping to screen bounds."""
+        if self._custom_cubes or not self.cubes:
+            return
+        growth_level = max(self.stats.level, int(self.level))
+        growth_steps = max(0, growth_level - self._grid_growth_level)
+        if growth_steps <= 0:
+            return
+        self._grid_growth_level = growth_level
+        ratio = min(1.12, 1.0 + 0.04 * growth_steps)
+        candidate_width = max(self.width(), int(180 * ratio))
+        candidate_height = max(self.height(), int(160 * ratio))
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen:
+            area = screen.availableGeometry()
+            max_scale = min(area.width() / candidate_width, area.height() / candidate_height, 1.0)
+            ratio *= max_scale
+            candidate_width = max(self.width(), min(area.width(), int(candidate_width * max_scale)))
+            candidate_height = max(self.height(), min(area.height(), int(candidate_height * max_scale)))
+        for cube in self.cubes:
+            cube.home_x *= ratio
+            cube.home_y *= ratio
+            cube.x *= ratio
+            cube.y *= ratio
+            cube.vx *= ratio
+            cube.vy *= ratio
+        add_rows = min(growth_steps, 2)
+        if add_rows:
+            current_bottom = max(c.home_y for c in self.cubes)
+            widest = max(c.home_x for c in self.cubes)
+            for row_index in range(add_rows):
+                count = min(12, 6 + row_index * 2 + growth_level)
+                start_x = max(0.0, (widest - (count - 1) * 9.0) / 2.0)
+                for column_index in range(count):
+                    x = (start_x + column_index * 9.0) * ratio
+                    y = (current_bottom + 9.0 * (row_index + 1)) * ratio
+                    self.cubes.append(Cube(x, y, x, y, color=PALETTE['level_up']))
+        required_width = int(max(c.home_x for c in self.cubes) + 24)
+        required_height = int(max(c.home_y for c in self.cubes) + 110)
+        candidate_width = max(candidate_width, required_width)
+        candidate_height = max(candidate_height, required_height)
+        if screen:
+            area = screen.availableGeometry()
+            candidate_width = min(candidate_width, area.width())
+            candidate_height = min(candidate_height, area.height())
+        self.pet_size = min(14, max(self.pet_size, int(round(self.pet_size * ratio))))
+        self.resize(candidate_width, candidate_height)
+        if screen:
+            area = screen.availableGeometry()
+            self.move(
+                max(area.left(), min(self.x(), area.right() - self.width() + 1)),
+                max(area.top(), min(self.y(), area.bottom() - self.height() + 1)),
+            )
+
     def update_edge_anchor_target(self):
         if self.is_dragging:
             return
@@ -440,6 +530,7 @@ class PetWindow(QWidget):
                 self.anchor_return_pos = self.taskbar_fallback_position()
             elif (not self.edge_anchor_enabled or self.anchor_target is None) and self.anchor_return_pos is None:
                 self.anchor_return_pos = self.taskbar_fallback_position()
+            self.anchor_climb = False
             return
         left, top, right, _bottom = rect
         screen = QApplication.screenAt(QPoint((left + right) // 2, top)) or QApplication.primaryScreen()
@@ -603,6 +694,20 @@ class PetWindow(QWidget):
 
     def update_physics(self, dt: float):
         self.update_personality(dt)
+        self.idle_phase += dt * 2.4
+        self.blink_timer -= dt
+        if self.blink_timer <= 0 and self.blink_remaining <= 0:
+            self.blink_remaining = 0.16
+            self.blink_timer = random.uniform(2.5, 5.0)
+        self.blink_remaining = max(0.0, self.blink_remaining - dt)
+        self.look_timer -= dt
+        if self.look_timer <= 0:
+            self.look_direction = random.choice((-1, 1))
+            self.look_timer = random.uniform(1.5, 3.5)
+        self.yawn_remaining = max(0.0, self.yawn_remaining - dt)
+        self.break_tap_remaining = max(0.0, getattr(self, 'break_tap_remaining', 0.0) - dt)
+        if self.speech_bubble and not self.speech_bubble.update(dt):
+            self.speech_bubble = None
         # Update click cooldown and reset color if needed
         if self.click_cooldown > 0:
             self.click_cooldown = max(0.0, self.click_cooldown - dt)
@@ -643,6 +748,9 @@ class PetWindow(QWidget):
 
         if self.startup_greeting_timer > 0:
             self.startup_greeting_timer = max(0.0, self.startup_greeting_timer - dt)
+            if self.startup_greeting_timer == 0 and not self.startup_greeting_shown:
+                self.startup_greeting_shown = True
+                self.say('Hi! Ready to hang out?')
 
         # Pomodoro focus/break completion check
         completed_mode = self.focus_timer.check_completed()
@@ -665,6 +773,8 @@ class PetWindow(QWidget):
         # Late-night falling stars after midnight (00:00 - 04:59)
         now_hour = datetime.now().hour
         if is_late_night(now_hour) and self.state not in (State.HIDDEN, State.DND, State.SLEEP):
+            if self.yawn_remaining <= 0 and random.random() < dt * 0.035:
+                self.yawn_remaining = 1.2
             self.star_spawn_timer += dt
             if self.star_spawn_timer >= 2.5:
                 self.star_spawn_timer = 0.0
@@ -705,6 +815,8 @@ class PetWindow(QWidget):
             elif self.state == State.MUSIC:
                 # Session presence drives the dance; no audio amplitude is measured.
                 pass
+            elif self.state == State.IDLE:
+                set_cubes_color(self.cubes, PALETTE['idle'])
             elif self.state == State.REMINDER:
                 r_type = self.state_context.get('reminder')
                 if r_type == 'break':
@@ -734,6 +846,9 @@ class PetWindow(QWidget):
 
         # State-dependent physics update
         if self.is_dragging:
+            self.anchor_climb = False
+            if self.windowOpacity() != 1.0:
+                self.setWindowOpacity(1.0)
             for c in self.cubes:
                 spring(c, c.home_x, c.home_y, dt, k=90.0, damping=12.0)
         elif self.state == State.DND:
@@ -742,6 +857,8 @@ class PetWindow(QWidget):
                 spring(c, c.home_x * 0.9 + 4.0, c.home_y * 0.9 + 6.0, dt)
         elif self.state == State.SLEEP:
             self.advance_sleep(dt)
+        elif self.state == State.IDLE:
+            apply_idle_face(self.cubes, self.idle_phase, self.look_direction, dt)
         elif (
             self.random_event == 'standing_sleep'
             and self.state_context.get('random_standing_sleep')
@@ -760,8 +877,9 @@ class PetWindow(QWidget):
             if r_type == 'break':
                 # Warm-orange stretch posture
                 stretch = 1.0 + 0.25 * abs(math.sin(self.reminder_phase))
+                tap = 2.0 * abs(math.sin(self.reminder_phase * 3.5)) if self.break_tap_remaining > 0 else 0.0
                 for c in self.cubes:
-                    spring(c, c.home_x, c.home_y * stretch - (stretch - 1.0) * 18.0, dt)
+                    spring(c, c.home_x, c.home_y * stretch - (stretch - 1.0) * 18.0 + tap, dt)
             elif r_type == 'eyes':
                 # Gentle blink compression periodically
                 blink = 0.45 if math.sin(self.reminder_phase * 1.5) > 0.7 else 1.0
@@ -877,10 +995,17 @@ class PetWindow(QWidget):
 
         # Spawn heart above creature center
         self.heart = HeartParticle(x=self.offset_x + 35.0, y=self.offset_y - 25.0)
+        self.say(random.choice(('Hello!', 'That tickles!', 'Let’s play!')))
 
     # --- Task 2.4 & 4.1 Context Menu and Action Handlers ---
     def contextMenuEvent(self, event):
         menu = QMenu(self)
+        menu.setStyleSheet(
+            'QMenu { background: #ffffff; border: 3px solid #20d6c7; padding: 6px; }'
+            'QMenu::item { color: #17333b; padding: 7px 24px; }'
+            'QMenu::item:selected { background: #d9fbf5; }'
+            'QMenu::separator { height: 2px; background: #b9e9e1; margin: 4px 8px; }'
+        )
         menu.addAction('Feed', self.feed_pet)
         menu.addAction('Play', self.play_with_pet)
 
@@ -899,6 +1024,13 @@ class PetWindow(QWidget):
         menu.addAction(pause_label, self.toggle_pause)
         menu.addSeparator()
         menu.addAction('Quit', QApplication.quit)
+        self.menu_panel_open = True
+        self.menu_repaint_timer.start()
+        def close_panel():
+            self.menu_panel_open = False
+            self.menu_repaint_timer.stop()
+            self.update()
+        menu.aboutToHide.connect(close_panel)
         menu.exec(event.globalPos())
 
     def feed_pet(self):
@@ -907,6 +1039,7 @@ class PetWindow(QWidget):
         self._sync_stats()
         apply_jump(self.cubes, impulse_y=-60.0)
         self.heart = HeartParticle(x=self.offset_x + 35.0, y=self.offset_y - 25.0)
+        self.say('Yum, thank you!')
 
     def play_with_pet(self):
         """Play action handler (wired to jump and heart reaction)."""
@@ -1203,6 +1336,8 @@ class PetWindow(QWidget):
                             painter.fillRect(int(ax_base + ax * a_cell), int(ay_base + ay * a_cell), a_cell, a_cell, a_color)
 
         # Draw each particle cube
+        if getattr(self, 'menu_panel_open', False):
+            self.draw_cube_menu_panel(painter)
         cube_size = max(2, self.pet_size - 1)
         offset_x = self.offset_x
         offset_y = self.offset_y
@@ -1233,7 +1368,25 @@ class PetWindow(QWidget):
             sparkle_phase = self.music_phase * 1.7
             for i, (sx, sy) in enumerate(((22, -9), (67, -15), (100, 7), (8, 19))):
                 if math.sin(sparkle_phase + i * 1.8) > 0.45:
+                    sparkle_color.setAlpha(max(40, min(255, int(80 + self.mood * 1.75))))
                     painter.fillRect(int(self.offset_x + sx), int(self.offset_y + sy), 3, 3, sparkle_color)
+
+        # Face details: eyes blink together; late-night yawns open a pixel mouth.
+        if self.state == State.IDLE:
+            face_color = QColor(PALETTE['white'] if self.mood < 25 else '#17333b')
+            eye_y = int(self.offset_y + 31 + 2.0 * math.sin(self.idle_phase))
+            if self.blink_remaining > 0:
+                painter.fillRect(int(self.offset_x + 35), eye_y + 2, 5, 2, face_color)
+                painter.fillRect(int(self.offset_x + 53), eye_y + 2, 5, 2, face_color)
+            else:
+                look_x = self.look_direction
+                painter.fillRect(int(self.offset_x + 36 + look_x), eye_y, 3, 5, face_color)
+                painter.fillRect(int(self.offset_x + 54 + look_x), eye_y, 3, 5, face_color)
+            if self.yawn_remaining > 0:
+                painter.fillRect(int(self.offset_x + 43), int(self.offset_y + 44), 8, 6, QColor(PALETTE['night']))
+
+        if self.speech_bubble and self.speech_bubble.visible_text:
+            self.draw_speech_bubble(painter, self.speech_bubble.visible_text)
 
         # Small level marker remains within the pet's own window bounds.
         if self.level > 1:
@@ -1255,3 +1408,40 @@ class PetWindow(QWidget):
         if hasattr(self, 'audio_monitor') and self.audio_monitor:
             self.audio_monitor.stop()
         super().closeEvent(event)
+
+    def draw_cube_menu_panel(self, painter: QPainter):
+        """Render a white cube-grid panel while the context menu is open."""
+        x0, y0, width, height = 8, 30, 152, 110
+        painter.fillRect(x0, y0, width, height, QColor(PALETTE['white']))
+        edge = QColor(PALETTE['walk'])
+        for x in range(x0, x0 + width, 6):
+            painter.fillRect(x, y0, 3, 3, edge)
+            painter.fillRect(x, y0 + height - 3, 3, 3, edge)
+        for y in range(y0, y0 + height, 6):
+            painter.fillRect(x0, y, 3, 3, edge)
+            painter.fillRect(x0 + width - 3, y, 3, 3, edge)
+
+    def draw_speech_bubble(self, painter: QPainter, text: str):
+        """Draw a pixel-border bubble and a short wrapped typewriter line."""
+        lines = [text[i:i + 19] for i in range(0, min(len(text), 76), 19)] or ['']
+        width = min(max(40, self.width() - 4), max(84, max(len(line) for line in lines) * 5 + 16))
+        height = len(lines) * 12 + 14
+        x = max(2, min(self.offset_x + 5, self.width() - width - 2))
+        y = max(2, self.offset_y - height - 12)
+        edge = QColor(PALETTE['white'])
+        fill = QColor(PALETTE['tray_background'])
+        painter.fillRect(x + 4, y, width - 8, height, fill)
+        painter.fillRect(x, y + 4, width, height - 8, fill)
+        for xx in range(x + 4, x + width - 4, 4):
+            painter.fillRect(xx, y, 3, 3, edge)
+            painter.fillRect(xx, y + height - 3, 3, 3, edge)
+        for yy in range(y + 4, y + height - 4, 4):
+            painter.fillRect(x, yy, 3, 3, edge)
+            painter.fillRect(x + width - 3, yy, 3, 3, edge)
+        painter.fillRect(x + 3, y + 3, 3, 3, edge)
+        painter.fillRect(x + width - 6, y + 3, 3, 3, edge)
+        painter.fillRect(x + 3, y + height - 6, 3, 3, edge)
+        painter.fillRect(x + width - 6, y + height - 6, 3, 3, edge)
+        painter.setPen(QColor(PALETTE['tray_background']))
+        for index, line in enumerate(lines):
+            painter.drawText(x + 8, y + 16 + index * 12, line)

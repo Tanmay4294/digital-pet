@@ -207,6 +207,32 @@ class ZParticle:
         self.opacity = max(0.0, 1.0 - (self.age / self.lifetime))
         return self.age < self.lifetime
 
+
+class SpeechBubble:
+    """Pixel-bordered speech bubble with nonblocking typewriter progression."""
+    def __init__(self, text: str, lifetime: float = 4.0, chars_per_second: float = 24.0):
+        self.text = str(text)[:120]
+        self.lifetime = max(0.5, float(lifetime))
+        self.chars_per_second = max(1.0, float(chars_per_second))
+        self.age = 0.0
+
+    @property
+    def visible_text(self) -> str:
+        count = min(len(self.text), int(self.age * self.chars_per_second))
+        return self.text[:count]
+
+    def update(self, dt: float) -> bool:
+        self.age += max(0.0, dt)
+        return self.age < self.lifetime
+
+
+def apply_idle_face(cubes: List, phase: float, look_direction: int, dt: float = 0.016):
+    """Reusable gentle idle bob with a small directional face lean."""
+    bob = 2.0 * sin(phase)
+    for cube in cubes:
+        lean = max(-1, min(1, int(look_direction))) * (1.2 if 25 <= cube.home_y <= 45 else 0.0)
+        spring(cube, cube.home_x + lean, cube.home_y + bob, dt)
+
 class ShedParticle:
     """Falling red cube particle for low-battery shedding (<20%)."""
     def __init__(self, x: float, y: float, color: str = PALETTE['particle_shed']):

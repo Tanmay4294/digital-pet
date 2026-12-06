@@ -16,6 +16,7 @@ class PetStats:
     hunger: float = 10.0
     energy: float = 80.0
     xp: int = 0
+    _legacy_level: int = 1
 
     def __post_init__(self):
         self.mood = clamp_stat(self.mood)
@@ -25,7 +26,11 @@ class PetStats:
 
     @property
     def level(self) -> int:
-        return level_for_xp(self.xp)
+        return max(level_for_xp(self.xp), self._legacy_level)
+
+    @level.setter
+    def level(self, value: int):
+        self._legacy_level = max(1, int(value))
 
     def elapse_minutes(self, minutes: float):
         minutes = max(0.0, float(minutes))
