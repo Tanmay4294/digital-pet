@@ -1,0 +1,159 @@
+from datetime import datetime
+from typing import Any, Dict, Optional
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QPushButton,
+    QSlider,
+    QVBoxLayout,
+)
+
+
+class SettingsDialog(QDialog):
+    """
+    User settings dialog with live size/speed sliders, DND toggle,
+    opt-in Windows startup checkbox, reminder toggles, and deadlines editor.
+    """
+    def __init__(self, window, settings: Dict[str, Any], parent=None):
+        super().__init__(parent)
+        self.window = window
+        self.settings = dict(settings)
+        self.settings['reminders'] = dict(settings.get('reminders', {}))
+        self.settings['deadlines'] = list(settings.get('deadlines', []))
+
+        self.setWindowTitle("Digital Cube Pet — Settings")
+        self.setMinimumWidth(340)
+
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+
+        # Pet Size Slider (bounded 6..14)
+        self.size_slider = QSlider(Qt.Horizontal)
+        self.size_slider.setRange(6, 14)
+        self.size_slider.setValue(int(self.settings.get('pet_size', 9)))
+        self.size_label = QLabel(f"{self.size_slider.value()} px")
+        size_row = QHBoxLayout()
+        size_row.addWidget(self.size_slider)
+        size_row.addWidget(self.size_label)
+        form.addRow("Pet Size:", size_row)
+        self.size_slider.valueChanged.connect(self._on_size_changed)
+
+        # Walk Speed Slider (bounded 16..96)
+        self.speed_slider = QSlider(Qt.Horizontal)
+        self.speed_slider.setRange(16, 96)
+        self.speed_slider.setValue(int(self.settings.get('speed', 48)))
+        self.speed_label = QLabel(f"{self.speed_slider.value()} px/s")
+        speed_row = QHBoxLayout()
+        speed_row.addWidget(self.speed_slider)
+        speed_row.addWidget(self.speed_label)
+        form.addRow("Walk Speed:", speed_row)
+        self.speed_slider.valueChanged.connect(self._on_speed_changed)
+
+        layout.addLayout(form)
+
+        # DND & Autostart checkboxes
+        self.chk_dnd = QCheckBox("Do Not Disturb (gray compact, no interruptions)")
+        self.chk_dnd.setChecked(bool(self.settings.get('dnd', False)))
+        self.chk_dnd.toggled.connect(self._on_dnd_toggled)
+        layout.addWidget(self.chk_dnd)
+
+        self.chk_autostart = QCheckBox("Start with Windows (per-user registry)")
+        self.chk_autostart.setChecked(bool(self.settings.get('autostart', False)))
+        layout.addWidget(self.chk_autostart)
+
+        # Reminders options
+        rem_row = QHBoxLayout()
+        rem_opts = self.settings.get('reminders', {})
+        self.chk_break = QCheckBox("Break")
+        self.chk_break.setChecked(bool(rem_opts.get('break', True)))
+        self.chk_water = QCheckBox("Water")
+        self.chk_water.setChecked(bool(rem_opts.get('water', True)))
+        self.chk_eyes = QCheckBox("Eyes")
+        self.chk_eyes.setChecked(bool(rem_opts.get('eyes', True)))
+        rem_row.addWidget(QLabel("Reminders:"))
+        rem_row.addWidget(self.chk_break)
+        rem_row.addWidget(self.chk_water)
+        rem_row.addWidget(self.chk_eyes)
+        layout.addLayout(rem_row)
+
+        # Deadlines editor
+        layout.addWidget(QLabel("Deadlines (YYYY-MM-DD):"))
+        self.deadline_list = QListWidget()
+        for d in self.settings['deadlines']:
+            self.deadline_list.addItem(d)
+        layout.addWidget(self.deadline_list)
+
+        dl_row = QHBoxLayout()
+        self.deadline_input = QLineEdit()
+        self.deadline_input.setPlaceholderText("2026-12-31")
+        btn_add = QPushButton("Add")
+        btn_add.clicked.connect(self._add_deadline)
+        btn_remove = QPushButton("Remove")
+        btn_remove.clicked.connect(self._remove_deadline)
+        dl_row.addWidget(self.deadline_input)
+        dl_row.addWidget(btn_add)
+        dl_row.addWidget(btn_remove)
+        layout.addLayout(dl_row)
+
+        # Save / Close buttons
+        btn_row = QHBoxLayout()
+        btn_save = QPushButton("Save")
+        btn_save.clicked.connect(self.accept)
+        btn_cancel = QPushButton("Cancel")
+        btn_cancel.clicked.connect(self.reject)
+        btn_row.addStretch()
+        btn_row.addWidget(btn_save)
+        btn_row.addWidget(btn_cancel)
+        layout.addLayout(btn_row)
+
+    def _on_size_changed(self, value: int):
+        self.size_label.setText(f"{value} px")
+        if self.window:
+            self.window.set_pet_size(value)
+
+    def _on_speed_changed(self, value: int):
+        self.speed_label.setText(f"{value} px/s")
+        if self.window:
+            self.window.set_pet_speed(float(value))
+
+    def _on_dnd_toggled(self, checked: bool):
+        if self.window:
+            self.window.set_dnd(checked)
+
+    def _add_deadline(self):
+        text = self.deadline_input.text().strip()
+        if not text:
+            return
+        try:
+            datetime.fromisoformat(text)
+        except ValueError:
+            return
+        self.deadline_list.addItem(text)
+        self.deadline_input.clear()
+
+    def _remove_deadline(self):
+        row = self.deadline_list.currentRow()
+        if row >= 0:
+            self.deadline_list.takeItem(row)
+
+    def collect_settings(self) -> Dict[str, Any]:
+        deadlines = [self.deadline_list.item(i).text() for i in range(self.deadline_list.count())]
+        return {
+            'pet_size': int(self.size_slider.value()),
+            'speed': float(self.speed_slider.value()),
+            'dnd': bool(self.chk_dnd.isChecked()),
+            'autostart': bool(self.chk_autostart.isChecked()),
+            'deadlines': deadlines,
+            'reminders': {
+                'break': bool(self.chk_break.isChecked()),
+                'water': bool(self.chk_water.isChecked()),
+                'eyes': bool(self.chk_eyes.isChecked()),
+            },
+        }

@@ -1,0 +1,64 @@
+import json
+import os
+import tempfile
+from pathlib import Path
+from typing import Any, Dict
+
+ROOT = Path(os.environ.get('APPDATA', Path.home())) / 'CubePet'
+ROOT.mkdir(parents=True, exist_ok=True)
+PATH = ROOT / 'settings.json'
+
+DEFAULT_SETTINGS: Dict[str, Any] = {
+    'pet_size': 9,
+    'speed': 48.0,
+    'dnd': False,
+    'autostart': False,
+    'deadlines': [],
+    'mood': 80.0,
+    'hunger': 10.0,
+    'energy': 80.0,
+    'xp': 0,
+    'level': 1,
+    'reminders': {
+        'break': True,
+        'water': True,
+        'eyes': True,
+    },
+    'typing_monitoring': True,
+}
+
+
+def save(data: Dict[str, Any], path: Path = PATH) -> None:
+    """Writes JSON atomically using a temporary file and os.replace."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(dir=target.parent, suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            json.dump(data, f, indent=2)
+        os.replace(name, target)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+
+
+def load(path: Path = PATH) -> Dict[str, Any]:
+    """Loads JSON from disk, returning {} if missing or invalid."""
+    try:
+        return json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+
+
+def load_settings(path: Path = PATH) -> Dict[str, Any]:
+    """Loads settings merged with DEFAULT_SETTINGS."""
+    merged = dict(DEFAULT_SETTINGS)
+    merged['reminders'] = dict(DEFAULT_SETTINGS['reminders'])
+    raw = load(path)
+    if isinstance(raw, dict):
+        for k, v in raw.items():
+            if k == 'reminders' and isinstance(v, dict):
+                merged['reminders'].update(v)
+            else:
+                merged[k] = v
+    return merged

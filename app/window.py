@@ -51,6 +51,7 @@ from app.timers import (
     time_palette,
     is_late_night,
 )
+from app.persistence import load_settings, save as save_settings, PATH as SETTINGS_PATH
 
 # Mini 5x5 pixel heart shape for click reaction
 HEART_SHAPE = [
@@ -76,7 +77,7 @@ class HeartParticle:
         return self.age < self.lifetime
 
 class PetWindow(QWidget):
-    def __init__(self, cubes: Optional[List[Cube]] = None):
+    def __init__(self, cubes: Optional[List[Cube]] = None, settings_path=SETTINGS_PATH):
         super().__init__()
         self.setWindowFlags(
             Qt.FramelessWindowHint |
@@ -93,19 +94,35 @@ class PetWindow(QWidget):
             area = primary_screen.availableGeometry()
             self.move(area.left() + 60, area.bottom() - self.height() + 1)
 
+        # Load persisted settings & stats from AppData
+        self.settings_path = settings_path
+        self._custom_cubes = cubes is not None
+        self.settings = load_settings(self.settings_path)
+        self.pet_size = max(6, min(14, int(self.settings.get('pet_size', 9))))
+
         # Data-driven cube particles
-        self.cubes = cubes if cubes is not None else make_cubes()
+        self.cubes = cubes if cubes is not None else make_cubes(cell=self.pet_size)
 
         # State management
         self.state_context = default_state_context()
+        self.state_context['dnd'] = bool(self.settings.get('dnd', False))
         self.state = State.WALK
 
         # Walk parameters
         self.direction = 1       # +1 for right, -1 for left
-        self.base_speed = 48.0   # normal walking speed
-        self.speed = 48.0        # active pixels per second (slows on RAM burden)
+        self.base_speed = max(16.0, min(96.0, float(self.settings.get('speed', 48.0))))
+        self.speed = self.base_speed
         self.walk_phase = 0.0
         self.is_paused = False
+
+        # Stats & options restored from persistence
+        self.mood = float(self.settings.get('mood', 80.0))
+        self.hunger = float(self.settings.get('hunger', 10.0))
+        self.energy = float(self.settings.get('energy', 80.0))
+        self.xp = int(self.settings.get('xp', 0))
+        self.level = int(self.settings.get('level', 1))
+        self.autostart = bool(self.settings.get('autostart', False))
+        self.reminders_enabled = dict(self.settings.get('reminders', {'break': True, 'water': True, 'eyes': True}))
 
         # Sleep & loaf animation parameters
         self.sleep_phase = 0.0
@@ -153,7 +170,7 @@ class PetWindow(QWidget):
 
         # Pomodoro, Deadlines, and Time-of-day
         self.focus_timer = FocusTimer()
-        self.deadlines: List[str] = []
+        self.deadlines: List[str] = list(self.settings.get('deadlines', []))
         self.falling_stars: List[FallingStarParticle] = []
         self.star_spawn_timer = 0.0
         self.startup_greeting_timer = 2.0
@@ -232,7 +249,10 @@ class PetWindow(QWidget):
             or self.state_context.get('fullscreen')
             or self.state_context.get('focus')
         )
-        due = self.reminders.due(suppressed=suppressed)
+        due = [
+            k for k in self.reminders.due(suppressed=suppressed)
+            if self.reminders_enabled.get(k, True)
+        ]
         if due and not self.state_context.get('reminder') and not suppressed:
             r_type = due[0]
             self.state_context['reminder'] = r_type
@@ -441,7 +461,9 @@ class PetWindow(QWidget):
 
         # Determine visual color based on state, click, and telemetry
         if not self.is_dragging and self.click_cooldown <= 0:
-            if self.overlay_cooldown > 0 and self.overlay_color:
+            if self.state == State.DND:
+                set_cubes_color(self.cubes, '#7f8c9a')
+            elif self.overlay_cooldown > 0 and self.overlay_color:
                 set_cubes_color(self.cubes, self.overlay_color)
             elif self.state == State.SLEEP:
                 set_cubes_color(self.cubes, PALETTE['sleep'])
@@ -487,6 +509,10 @@ class PetWindow(QWidget):
         if self.is_dragging:
             for c in self.cubes:
                 spring(c, c.home_x, c.home_y, dt, k=90.0, damping=12.0)
+        elif self.state == State.DND:
+            # Gray compact DND posture
+            for c in self.cubes:
+                spring(c, c.home_x * 0.9 + 4.0, c.home_y * 0.9 + 6.0, dt)
         elif self.state == State.SLEEP:
             self.advance_sleep(dt)
         elif self.state == State.REMINDER:
@@ -658,9 +684,76 @@ class PetWindow(QWidget):
         self.focus_timer.reset('focus')
         self.state_context['focus'] = False
 
+    def set_pet_size(self, size: int):
+        """Updates pet cube grid cell size live with bounds [6, 14]."""
+        clamped = max(6, min(14, int(size)))
+        if clamped != self.pet_size:
+            self.pet_size = clamped
+            if not self._custom_cubes:
+                self.cubes = make_cubes(cell=self.pet_size)
+
+    def set_pet_speed(self, speed: float):
+        """Updates base walking speed live with bounds [16, 96]."""
+        clamped = max(16.0, min(96.0, float(speed)))
+        self.base_speed = clamped
+        self.speed = clamped * 0.5 if self.is_ram_burden else clamped
+
+    def set_dnd(self, enabled: bool):
+        """Enables or disables Do Not Disturb mode."""
+        self.state_context['dnd'] = bool(enabled)
+        if hasattr(self, 'tray') and self.tray and hasattr(self.tray, 'action_dnd'):
+            self.tray.action_dnd.setChecked(bool(enabled))
+
+    def save_current_settings(self):
+        """Persists current preferences and stats atomically to AppData."""
+        data = {
+            'pet_size': self.pet_size,
+            'speed': self.base_speed,
+            'dnd': bool(self.state_context.get('dnd', False)),
+            'autostart': self.autostart,
+            'deadlines': list(self.deadlines),
+            'mood': self.mood,
+            'hunger': self.hunger,
+            'energy': self.energy,
+            'xp': self.xp,
+            'level': self.level,
+            'reminders': dict(self.reminders_enabled),
+        }
+        save_settings(data, path=self.settings_path)
+
     def open_settings(self):
-        """Settings dialog trigger (stub for Phase 4)."""
-        pass
+        """Opens the Settings dialog and persists changes atomically on accept."""
+        from app.settings import SettingsDialog
+        from app.tray import set_autostart, get_autostart_command
+
+        snapshot = {
+            'pet_size': self.pet_size,
+            'speed': self.base_speed,
+            'dnd': bool(self.state_context.get('dnd', False)),
+            'autostart': self.autostart,
+            'deadlines': list(self.deadlines),
+            'reminders': dict(self.reminders_enabled),
+        }
+        dlg = SettingsDialog(self, snapshot)
+        if dlg.exec():
+            updated = dlg.collect_settings()
+            self.set_pet_size(updated['pet_size'])
+            self.set_pet_speed(updated['speed'])
+            self.set_dnd(updated['dnd'])
+            self.deadlines = updated['deadlines']
+            self.reminders_enabled = updated['reminders']
+            if updated['autostart'] != self.autostart:
+                self.autostart = updated['autostart']
+                try:
+                    set_autostart(self.autostart, get_autostart_command())
+                except OSError:
+                    pass
+            self.save_current_settings()
+        else:
+            # Revert live previews if cancelled
+            self.set_pet_size(snapshot['pet_size'])
+            self.set_pet_speed(snapshot['speed'])
+            self.set_dnd(snapshot['dnd'])
 
     def toggle_pause(self):
         """Pauses or resumes pet autonomous movement."""
@@ -821,7 +914,7 @@ class PetWindow(QWidget):
                 pass
 
         # Draw each particle cube
-        cube_size = 8
+        cube_size = max(2, self.pet_size - 1)
         offset_x = self.offset_x
         offset_y = self.offset_y
         ram_burden_color = QColor(PALETTE['ram'])
@@ -842,6 +935,10 @@ class PetWindow(QWidget):
             )
 
     def closeEvent(self, event):
+        try:
+            self.save_current_settings()
+        except OSError:
+            pass
         if hasattr(self, 'network_monitor') and self.network_monitor:
             self.network_monitor.stop()
         if hasattr(self, 'download_watcher') and self.download_watcher:
