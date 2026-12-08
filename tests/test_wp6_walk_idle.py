@@ -64,4 +64,12 @@ def test_window_tick_uses_planner_and_keep_still(qapp, tmp_path):
     w.set_keep_still(True)
     w.tick()
     assert w.state_context['walking'] is False
+
+    # Turning Keep still off resumes movement immediately, even if the planner
+    # had been in its standing interval.
+    w.planner.walking = False
+    w.planner.until = 100.0
+    w.set_keep_still(False)
+    assert w.planner.update() is True
+    assert w.state_context['walking'] is True
     w.close()

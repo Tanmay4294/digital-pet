@@ -19,6 +19,12 @@ class WalkPlanner:
             self.until = now + (self.rng(4, 9) if self.walking else self.rng(3, 6))
         return self.walking
 
+    def resume_walking(self):
+        """End a paused idle interval and resume the normal walk/idle cycle."""
+        now = self.clock()
+        self.walking = True
+        self.until = now + self.rng(4, 9)
+
 
 class ActiveReminders:
     """Break (2 h), water (45 min), eyes (30 min), counted in ACTIVE time at the PC.

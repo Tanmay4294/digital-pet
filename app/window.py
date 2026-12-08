@@ -1354,7 +1354,10 @@ class PetWindow(BatteryBehavior, ReminderBehavior, PetCanvas):
 
     def set_keep_still(self, enabled: bool):
         """Enable or disable persistent still mode and update the state machine."""
+        was_paused = self.is_paused
         self.is_paused = bool(enabled)
+        if was_paused and not self.is_paused:
+            self.planner.resume_walking()
         self.state_context['walking'] = not self.is_paused
 
     def save_current_settings(self):
