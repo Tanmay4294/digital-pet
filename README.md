@@ -5,14 +5,44 @@ A Windows desktop companion made from a procedurally animated grid of cubes. It 
 ![Digital Cube Pet screenshot](assets/live_verification.png)
 
 
-## What's new
+## Features
 
-- Music now takes priority over normal charging, so the pet keeps its existing beat-synced dance and rainbow colors while charging. Critical battery and CPU panic still take priority.
-- Window sitting now accounts for display scaling, walks across a restored window's top edge, and falls back to the taskbar when that window closes or minimizes. Feature 26 is sit-only, without behind-window peeking.
-- Tray restart now starts a fresh Python or packaged app after releasing the single-instance lock.
-- The Windows dependency list is UTF-8 and limited to the project's direct packages. Rendering, battery, reminders, and music behavior live in separate modules.
-- Automated Windows coverage includes window edge placement, restart behavior, and dependency installation. Interactive hardware and clean-machine checks remain in the QA matrix below.
+| Feature | What it does |
+| --- | --- |
+| Idle and walking | Blinks, glances around, and alternates 4–9 second walks with short pauses. A cube-column hop wave reverses when direction changes. |
+| Keep still | Pauses automatic walking. Disabling it resumes walking. |
+| Drag and click | Dragging creates a spring trail and landing squash. Clicking makes the pet jump and sends pink hearts outward. |
+| Feed and play | Feeding reduces hunger, improves mood, and animates food cubes. Play improves mood and uses energy. |
+| Mood and growth | Tracks mood, hunger, energy, XP, and level. Hunger dims belly cubes. Growth adds cube-built accessories such as an antenna and crown. |
+| Sleep | After five idle minutes, morphs into a breathing loaf with closed eyes and floating Z cubes. Waking rebuilds the pet, including while music plays. |
+| CPU and memory | CPU heat turns amber, CPU panic turns red and shakes, and extreme spikes scatter cubes. High RAM slows the gait and adds a parcel-shaped load. |
+| Battery and charging | Low charge sheds cubes and warns; critical charge flashes red. Charging fills green and displays lightning. Music keeps its rainbow dance during normal charging. |
+| Internet, downloads, USB | Offline state shows a flickering signal and question mark. Reconnection rebuilds signal arcs. Completed downloads show a parcel and confetti. USB changes show a purple connector. |
+| Music | Optional system loopback drives rainbow columns, beat-level vibration, and left-to-right dancing. Playback stop ends the animation. |
+| Typing | Optional key-rate monitoring triggers light-blue ripples. Key identity and content are discarded. |
+| Timer and reminders | A configurable focus timer shows an orbiting countdown ring and a strong finish reaction. Active-time break, water, and eye reminders include stretch and splash effects. |
+| Time and deadlines | Time of day changes the palette. Late-night behavior includes a moon, yawns, and falling stars. Deadline signs communicate urgency and days remaining. |
+| Active app | Selected app categories add laptop, globe, or headphones props. Window titles are not read. |
+| Window sitting | Sits and walks on a restored foreground window edge, with DPI-aware placement. Falls to the taskbar when the window closes or minimizes. |
+| Speech and events | Dynamic pixel-border speech bubbles and occasional coin, butterfly, or standing-nap events. |
+| Settings and tray | Right-click and tray menus include Feed, Play, Timer, Settings, pause, show/hide, Restart, and Quit. Settings include size, speed, timer, startup, reminders, privacy controls, Keep still, and window sitting. |
+| Persistence | Saves pet needs, XP, level, and preferences in the user settings directory. |
 
+## Screenshots
+
+Representative frames rendered by the pet itself. The music panel shows one frame of its beat-driven animation.
+
+![Pet feature gallery showing walking, music, charging, sleep, CPU alert, and offline states](assets/feature-gallery.png)
+
+## Privacy
+
+Typing monitoring is optional and stores no key content. Audio monitoring processes short-lived samples from the default output and discards them after calculating the level. Neither typed content nor audio is stored or transmitted. Active-window sitting reads window visibility, style, and rectangle only, not its title.
+
+## Known limitations
+
+- Window sitting is **sit only**. A separate always-on-top window cannot truly peek from behind another window.
+- Music level reactions require loopback capture. If it is unavailable, session presence can detect playback without level animation.
+- Battery, multi-monitor, sleep/resume, USB/download, and clean-machine behavior still need interactive Windows QA.
 
 ## Install and run from source
 
