@@ -131,8 +131,7 @@ def test_growth_rebuild_adds_cubes_and_stays_on_screen(qapp, tmp_path):
     window = PetWindow(settings_path=tmp_path / 'settings.json')
     old_count = len(window.cubes)
     window.stats.add_xp(300)
-    window._sync_stats()
-    window.rebuild_growth_grid()
+    window.on_level_up()
     assert len(window.cubes) > old_count
     screen = window.screen()
     if screen:

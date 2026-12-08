@@ -51,6 +51,8 @@ from app.animation import (
     apply_ripple,
     apply_equalizer_dance,
     apply_morph,
+    apply_fall,
+    apply_orbit,
     apply_rain,
     apply_burst,
     ring_positions,
@@ -297,6 +299,7 @@ class PetWindow(QWidget):
         self.drag_last_time: Optional[float] = None
         self.drag_velocity_x = 0.0
         self.drag_velocity_y = 0.0
+        self.food_cubes = []
         self.gravity = None
         self.landing_elapsed = 1.0
         self.landing_duration = 0.80
@@ -524,12 +527,13 @@ class PetWindow(QWidget):
 
     def on_level_up(self):
         self._level_up_timer = 2.5
+        self._grid_growth_level = self.stats.level
+        self._sync_stats()
         set_cubes_color(self.cubes, PALETTE['level_up'])
-        apply_morph(self.cubes, intensity=8.0)
-        old_count = len(self.cubes)
-        self.rebuild_growth_grid()
-        if len(self.cubes) > old_count:
-            apply_assemble(self.cubes, spread=10.0)
+        extras = LEVEL_EXTRAS[min(3, max(1, int(self.level)))]
+        target_shape = SLEEP_SHAPE if self.state == State.SLEEP else SHAPE
+        self.cubes = morph_to_shape(self.cubes, target_shape, self.pet_size, extras)
+        apply_burst(self.cubes, intensity=8.0)
         self.say(f"Level {self.stats.level}!")
         for _ in range(18):
             self.confetti_particles.append(
@@ -552,20 +556,12 @@ class PetWindow(QWidget):
             return
         self.speech_bubble = SpeechBubble(text, lifetime=lifetime)
 
-    def rebuild_growth_grid(self):
-        """Increase procedural grid spacing by level while clamping to screen bounds."""
-        if self._custom_cubes or not self.cubes:
-            return
-        growth_level = max(self.stats.level, int(self.level))
-        if growth_level <= self._grid_growth_level:
-            return
-        self._grid_growth_level = growth_level
-        self.cubes = self.level_cubes()
-        self.apply_pet_layout()
-
     def level_cubes(self):
-        extras = LEVEL_EXTRAS[min(3, max(1, self._grid_growth_level))]
-        return make_cubes(cell=self.pet_size, extras=extras)
+        growth = max(self._grid_growth_level, int(getattr(self, 'level', 1)), self.stats.level if hasattr(self, 'stats') else 1)
+        self._grid_growth_level = growth
+        extras = LEVEL_EXTRAS[min(3, max(1, growth))]
+        shape = SLEEP_SHAPE if getattr(self, 'state', None) == State.SLEEP else SHAPE
+        return make_cubes(shape=shape, cell=self.pet_size, extras=extras)
 
     def ground_y(self):
         screen = self.screen() or QApplication.primaryScreen()
@@ -635,6 +631,7 @@ class PetWindow(QWidget):
     def trigger_overlay_event(self, event_type: str):
         """Plays a short-lived overlay event (download, usb_plug, usb_unplug)."""
         if event_type == 'download':
+            apply_burst(self.cubes)
             self.overlay_cooldown = 2.0
             self.overlay_color = PALETTE['download']
             apply_jump(self.cubes, impulse_y=-75.0)
@@ -691,6 +688,7 @@ class PetWindow(QWidget):
                 color=color
             )
         elif mode == 'full_gold':
+            apply_burst(self.cubes)
             apply_jump(self.cubes, impulse_y=-85.0)
         elif mode == 'cube_shed':
             for c in self.cubes[::6]:
@@ -731,6 +729,8 @@ class PetWindow(QWidget):
         return True
 
     def advance_walk(self, dt: float, speed_mult: float = 1.0):
+        if self.mood <= 25:
+            speed_mult *= 0.65
         moved = self.advance_position(dt, speed_mult=speed_mult)
         if self.edge_anchor_enabled and not moved:
             for c in self.cubes:
@@ -749,6 +749,8 @@ class PetWindow(QWidget):
             bounce = 3.0 * math.sin(self.offline_phase * 2.0)
             for c in self.cubes:
                 c.y += bounce
+        elif self.active_app_prop == 'globe' and self.state == State.IDLE:
+            apply_orbit(self.cubes, self.ring_phase, radius=1.5, dt=dt)
 
     def advance_panic(self, dt: float):
         """CPU panic: 2x speed, jitter shake, scatter every 1.5s at >=99%, blue sweat drops."""
@@ -769,6 +771,7 @@ class PetWindow(QWidget):
 
     def enter_low_battery(self, critical: bool):
         drop_cubes(self.cubes, 0.25 if critical else 0.12)
+        apply_fall(self.cubes, intensity=4.0)
         now = time.monotonic()
         if now - self._last_battery_say > 600:
             self._last_battery_say = now
@@ -857,6 +860,10 @@ class PetWindow(QWidget):
         if self.click_cooldown > 0:
             self.click_cooldown = max(0.0, self.click_cooldown - dt)
 
+        for food in self.food_cubes:
+            food.y += food.vy * dt
+            food.vy += self.pet_size * 36 * dt
+        self.food_cubes = [food for food in self.food_cubes if food.y < food.home_y]
         self.hearts = [heart for heart in self.hearts if heart.update(dt)]
 
         # Update battery/charging particles & overlay particles
@@ -1146,6 +1153,7 @@ class PetWindow(QWidget):
             for c in self.cubes:
                 spring(c, c.home_x, c.home_y, dt)
 
+        self.set_belly_alpha()
         # Equalizer color applies only in MUSIC state (higher-priority states beat music).
         if self.state == State.MUSIC and self.audio_monitor.is_playing and not self.is_dragging:
             set_equalizer_colors(self.cubes)
@@ -1375,11 +1383,28 @@ class PetWindow(QWidget):
         menu.addAction('Quit', QApplication.quit)
         menu.exec(event.globalPos())
 
+    def set_belly_alpha(self):
+        """Sets belly cubes' target_alpha from hunger level (flashing at >=85)."""
+        if self.food_cubes:
+            return
+        if self.hunger >= 85:
+            alpha = 0.25 if math.sin(self.flash_phase) > 0 else 0.6
+        elif self.hunger >= 70:
+            alpha = 0.25
+        else:
+            alpha = 1.0
+        for c in self.cubes:
+            if c.kind == 'belly' and c.target_alpha > 0:
+                c.target_alpha = alpha
+
     def feed_pet(self):
-        """Feed action handler (wired to feeding bounce/reaction)."""
+        """Feed action handler: drop 3 food cubes into belly with rain, restore belly alpha."""
         self.stats.feed()
         self._sync_stats()
-        apply_jump(self.cubes, impulse_y=-60.0)
+        belly = [c for c in self.cubes if c.kind == 'belly' and c.target_alpha > 0]
+        self.food_cubes = [Cube(c.home_x, c.home_y, c.home_x, c.home_y - 4 * self.pet_size,
+                               color=PALETTE['level_up']) for c in belly[:3]]
+        apply_rain(self.food_cubes, intensity=self.pet_size * 6)
         self.spawn_heart_burst()
         self.say('Yum, thank you!')
 
@@ -1404,6 +1429,7 @@ class PetWindow(QWidget):
 
     def trigger_timer_freakout(self):
         """Play a prominent, short timer-finished reaction."""
+        apply_burst(self.cubes)
         self.timer_freakout_remaining = 5.0
         self.timer_freakout_phase = 0.0
         self.say("TIME'S UP!", lifetime=4.0)
@@ -1757,11 +1783,7 @@ class PetWindow(QWidget):
         cube_size = self.pet_layout.cube
         offset_x = self.offset_x
         offset_y = self.offset_y
-        visible_cubes = self.cubes
-        if self.hunger >= 70:
-            # Omit central belly cubes to show hunger without changing the grid model.
-            visible_cubes = [c for c in self.cubes if c.kind != 'belly']
-        for c in visible_cubes:
+        for c in self.cubes:
             if c.alpha <= 0.02:
                 continue
             if self.is_dragging:
@@ -1782,8 +1804,6 @@ class PetWindow(QWidget):
                     dx = round((cube_size - pupil) * (0.5 + self.look_direction * 0.25))
                     painter.fillRect(x + dx, y + (h - pupil) // 2, pupil, pupil, QColor(palette['pupil']))
                 continue
-            if c.kind == 'belly' and not self.is_dragging and not self.audio_monitor.is_playing:
-                color = QColor(kind_colors(c.color)['belly'])
             painter.fillRect(
                 int(c.x) + offset_x,
                 int(c.y) + offset_y,
@@ -1791,6 +1811,10 @@ class PetWindow(QWidget):
                 cube_size,
                 color
             )
+
+        for food in self.food_cubes:
+            painter.fillRect(int(offset_x + food.x), int(offset_y + food.y),
+                             self.prop_cell, self.prop_cell, QColor(food.color))
 
         # Happy mood gets brief procedural cube sparkles.
         if self.mood >= 75 and self.state not in (State.DND, State.HIDDEN, State.SLEEP):
