@@ -177,7 +177,7 @@ def foreground_edge() -> Optional[WindowEdge]:
         if win32gui.GetClassName(hwnd) in SHELL_WINDOW_CLASSES:
             return None
         style = win32gui.GetWindowLong(hwnd, win32con.GWL_STYLE)
-        if (style & win32con.WS_CAPTION) != win32con.WS_CAPTION or win32gui.IsZoomed(hwnd):
+        if (style & win32con.WS_CAPTION) != win32con.WS_CAPTION or win32gui.GetWindowPlacement(hwnd)[1] == win32con.SW_SHOWMAXIMIZED:
             return None
         left, top, right, bottom = win32gui.GetWindowRect(hwnd)
         # Small restored windows are valid sit targets; reject only tiny popups.
@@ -243,7 +243,8 @@ class TypingMonitor:
         if not self.enabled or _pynput_keyboard is None or self._listener is not None:
             return
         try:
-            self._listener = _pynput_keyboard.Listener(on_press=on_press)
+            # pynput 1.8 supplies an injected-event flag as its second argument.
+            self._listener = _pynput_keyboard.Listener(on_press=lambda key, injected=False: on_press(key))
             self._listener.daemon = True
             self._listener.start()
         except Exception:

@@ -1,6 +1,7 @@
 import sys
 import os
 import time
+import subprocess
 import ctypes
 from ctypes import wintypes
 from pathlib import Path
@@ -60,6 +61,22 @@ class SingleInstanceLock:
             ctypes.windll.kernel32.CloseHandle(self.mutex)
             self.mutex = None
 
+def run_until_exit(app, tray, lock):
+    try:
+        result = app.exec()
+    finally:
+        lock.release()
+    if tray.restart_requested:
+        if getattr(sys, 'frozen', False):
+            subprocess.Popen([sys.executable])
+        else:
+            executable = Path(sys.executable)
+            if executable.name.lower() == 'python.exe' and executable.with_name('pythonw.exe').exists():
+                executable = executable.with_name('pythonw.exe')
+            subprocess.Popen([str(executable), '-m', 'app.main'], cwd=Path(__file__).resolve().parent.parent)
+    return result
+
+
 def main():
     setup_crash_logging()
     attach_to_default_desktop()
@@ -94,9 +111,7 @@ def main():
     tray = PetTrayIcon(w, parent=app)
     w.tray = tray
 
-    ret = app.exec()
-    lock.release()
-    return ret
+    return run_until_exit(app, tray, lock)
 
 if __name__ == '__main__':
     sys.exit(main())

@@ -3,7 +3,8 @@ import pytest
 from PySide6.QtWidgets import QApplication
 
 from app.behavior import ActiveReminders
-from app.window import PetWindow, REMINDER_SECONDS, REMINDER_TEXT
+from app.window import PetWindow
+from app.reminders import REMINDER_SECONDS, REMINDER_TEXT
 
 
 @pytest.fixture(scope="session")

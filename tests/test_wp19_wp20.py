@@ -60,7 +60,8 @@ def test_wp19_growth_levels_and_size_change_preserves_extras(qapp, tmp_path):
     w.close()
 
 
-def test_wp20_all_ten_effects_called_in_window():
-    src = Path('app/window.py').read_text(encoding='utf-8')
+def test_wp20_all_ten_effects_called_by_pet():
+    src = '\n'.join(Path('app', name).read_text(encoding='utf-8')
+                    for name in ('window.py', 'battery.py', 'reminders.py'))
     for fn in ('apply_fall(', 'apply_orbit(', 'apply_rain(', 'apply_burst('):
         assert fn in src

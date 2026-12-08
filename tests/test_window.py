@@ -37,7 +37,7 @@ def test_face_pixels_across_states(qapp, tmp_path, monkeypatch):
     window = PetWindow(settings_path=tmp_path / 'face.json')
     try:
         window.set_pet_size(9)
-        monkeypatch.setattr('app.window.is_late_night', lambda hour: False)
+        monkeypatch.setattr('app.renderer.is_late_night', lambda hour: False)
         for cube in window.cubes:
             cube.x, cube.y = cube.home_x, cube.home_y
         eye = next(c for c in window.cubes if c.kind == 'eye')
@@ -61,7 +61,7 @@ def test_face_pixels_across_states(qapp, tmp_path, monkeypatch):
         window.blink_remaining = 0.1
         assert render_image().pixelColor(x, y).alpha() == 0
         window.blink_remaining = 0
-        monkeypatch.setattr('app.window.is_late_night', lambda hour: True)
+        monkeypatch.setattr('app.renderer.is_late_night', lambda hour: True)
         image = render_image()
         assert image.pixelColor(x, y).name() == '#ffffff'
         assert image.pixelColor(x, y + 6).alpha() == 0

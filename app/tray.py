@@ -1,6 +1,5 @@
 import os
 import sys
-import subprocess
 from pathlib import Path
 from PySide6.QtWidgets import QSystemTrayIcon, QMenu, QApplication
 from PySide6.QtGui import QIcon, QPixmap, QPainter, QColor
@@ -100,6 +99,7 @@ def get_tray_icon() -> QIcon:
 class PetTrayIcon(QSystemTrayIcon):
     def __init__(self, window, parent=None):
         super().__init__(get_tray_icon(), parent)
+        self.restart_requested = False
         self.window = window
         self.setToolTip("Digital Cube Pet")
 
@@ -145,18 +145,8 @@ class PetTrayIcon(QSystemTrayIcon):
         QApplication.quit()
 
     def restart_app(self):
-        """Restarts the application using the same executable and arguments."""
-        python_exe = sys.executable
-        if sys.platform == 'win32' and python_exe.lower().endswith('python.exe'):
-            pw = python_exe[:-10] + 'pythonw.exe'
-            if os.path.exists(pw):
-                python_exe = pw
-
-        cmd = [python_exe, '-m', 'app.main']
-        cwd = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        self.window.close()
-        subprocess.Popen(cmd, cwd=cwd)
-        QApplication.quit()
+        self.restart_requested = True
+        self.quit_app()
 
     def on_activated(self, reason):
         if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):

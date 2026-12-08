@@ -16,7 +16,8 @@ def test_eligible_window_uses_rect_without_title():
         gui.IsIconic.return_value = False
         gui.GetClassName.return_value = 'AppWindow'
         gui.GetWindowLong.return_value = 2
-        gui.IsZoomed.return_value = False
+        gui.GetWindowPlacement.return_value = (0, 1, (), (), ())
+        con.SW_SHOWMAXIMIZED = 3
         gui.GetWindowRect.return_value = (100, 100, 1000, 800)
         api.MonitorFromWindow.return_value = 5
         api.GetMonitorInfo.return_value = {'Work': (0, 0, 1200, 900)}
@@ -36,7 +37,8 @@ def test_rejects_small_foreground_window():
         gui.IsIconic.return_value = False
         gui.GetClassName.return_value = 'AppWindow'
         gui.GetWindowLong.return_value = 2
-        gui.IsZoomed.return_value = False
+        gui.GetWindowPlacement.return_value = (0, 1, (), (), ())
+        con.SW_SHOWMAXIMIZED = 3
         gui.GetWindowRect.return_value = (100, 100, 210, 190)
         assert eligible_foreground_window() is None
 
@@ -54,7 +56,8 @@ def test_accepts_restored_small_foreground_window():
         gui.IsIconic.return_value = False
         gui.GetClassName.return_value = 'AppWindow'
         gui.GetWindowLong.return_value = 2
-        gui.IsZoomed.return_value = False
+        gui.GetWindowPlacement.return_value = (0, 1, (), (), ())
+        con.SW_SHOWMAXIMIZED = 3
         gui.GetWindowRect.return_value = (100, 100, 300, 250)
         api.MonitorFromWindow.return_value = 5
         api.GetMonitorInfo.return_value = {'Work': (0, 0, 1200, 900)}

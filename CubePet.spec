@@ -1,7 +1,7 @@
 # PyInstaller onedir build for Windows. Run from the repository root:
 # python -m PyInstaller --noconfirm CubePet.spec
 from pathlib import Path
-from PyInstaller.utils.hooks import collect_all, collect_data_files
+from PyInstaller.utils.hooks import collect_all
 
 root = Path(SPECPATH)
 datas = [(str(root / 'assets' / 'icon.png'), 'assets'), (str(root / 'assets' / 'icon.ico'), 'assets')]
@@ -16,7 +16,8 @@ hiddenimports += [
     'comtypes', 'comtypes.client', 'comtypes.gen', 'pynput.keyboard._win32',
     'pynput._util.win32', 'win32timezone',
 ]
-datas += collect_data_files('PySide6')
+
+# PyInstaller's Qt hooks collect the Qt modules and platform plugins the app uses.
 
 a = Analysis(
     ['app/main.py'],
