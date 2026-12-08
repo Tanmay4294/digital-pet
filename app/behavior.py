@@ -16,14 +16,16 @@ class WalkPlanner:
         now = self.clock()
         if now >= self.until:
             self.walking = not self.walking
-            self.until = now + (self.rng(4, 9) if self.walking else self.rng(3, 6))
+            # Keep walks at the full designed duration and standing pauses at
+            # the shortest designed duration so movement remains noticeable.
+            self.until = now + (9.0 if self.walking else 3.0)
         return self.walking
 
     def resume_walking(self):
         """End a paused idle interval and resume the normal walk/idle cycle."""
         now = self.clock()
         self.walking = True
-        self.until = now + self.rng(4, 9)
+        self.until = now + 9.0
 
 
 class ActiveReminders:
