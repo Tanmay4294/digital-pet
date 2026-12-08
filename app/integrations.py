@@ -120,7 +120,7 @@ def foreground_covers_monitor(
         # Do not treat ordinary maximized windows with a titlebar/caption as fullscreen
         style = win32gui.GetWindowLong(hwnd, win32con.GWL_STYLE)
         has_caption = (style & win32con.WS_CAPTION) == win32con.WS_CAPTION
-        if has_caption and win32gui.IsZoomed(hwnd):
+        if has_caption and style & win32con.WS_MAXIMIZE:
             return False
 
         left, top, right, bottom = win32gui.GetWindowRect(hwnd)

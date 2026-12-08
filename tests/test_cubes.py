@@ -14,7 +14,7 @@ def test_cube_dataclass_defaults():
 def test_make_cubes_default_shape():
     cubes = make_cubes()
     # Count '#' in SHAPE
-    expected_count = sum(row.count('#') for row in SHAPE)
+    expected_count = sum(ch != '.' for row in SHAPE for ch in row)
     assert len(cubes) == expected_count
     assert len(cubes) > 0
 
@@ -37,3 +37,14 @@ def test_make_cubes_custom_shape():
         assert c.color == '#ff0000'
         assert c.x in [0.0, 10.0]
         assert c.y in [0.0, 10.0]
+
+@pytest.mark.parametrize("size", range(2, 15))
+def test_eye_symmetry_and_layout(size):
+    from app.layout import pet_layout
+    assert len(SHAPE) == 8 and all(len(row) == 9 and row == row[::-1] for row in SHAPE)
+    eyes = sorted((c.home_x, c.home_y) for c in make_cubes(cell=size) if c.kind == 'eye')
+    assert eyes == [(2 * size, 4 * size), (6 * size, 4 * size)]
+    layout = pet_layout(size)
+    for x, y in eyes:
+        assert layout.off_x + x + layout.cube <= layout.win_w
+        assert layout.off_y + y + layout.cube <= layout.win_h

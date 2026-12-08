@@ -8,6 +8,8 @@ from PySide6.QtWidgets import QWidget, QApplication, QMenu
 from PySide6.QtCore import Qt, QPoint, QTimer
 from PySide6.QtGui import QPainter, QColor, QFontMetrics
 
+from app.colors import kind_colors
+from app.layout import pet_layout
 from app.cubes import make_cubes, Cube
 from app.animation import (
     PALETTE,
@@ -115,14 +117,6 @@ class PetWindow(QWidget):
         )
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setWindowTitle("Digital Cube Pet")
-        self.resize(180, 160)
-
-        # Position above taskbar
-        primary_screen = QApplication.primaryScreen()
-        if primary_screen:
-            area = primary_screen.availableGeometry()
-            self.move(area.left() + 60, area.bottom() - self.height() + 1)
-
         # Load persisted settings & stats from AppData
         self.settings_path = settings_path
         self._custom_cubes = cubes is not None
@@ -140,7 +134,7 @@ class PetWindow(QWidget):
         self.music_phase = 0.0
         self.music_dance_phase = 0.0
         self.idle_phase = 0.0
-        self.blink_timer = random.uniform(2.5, 5.0)
+        self.blink_timer = random.uniform(2.5, 6.0)
         self.blink_remaining = 0.0
         self.look_direction = 1
         self.look_timer = random.uniform(1.5, 3.5)
@@ -279,8 +273,11 @@ class PetWindow(QWidget):
         self.last_tick_time = time.monotonic()
 
         # Canvas offsets to ground the pet nicely above the taskbar and center horizontally
-        self.offset_x = 45
-        self.offset_y = 85
+        self.apply_pet_layout()
+        screen = QApplication.primaryScreen()
+        if screen:
+            area = screen.availableGeometry()
+            self.move(area.left() + 60, area.bottom() + 1 - self.pet_layout.feet_bottom)
 
         # Render & physics loop (~60 FPS)
         self.fullscreen_poll = QTimer(self)
@@ -525,7 +522,7 @@ class PetWindow(QWidget):
                 for column_index in range(count):
                     x = (start_x + column_index * 9.0) * ratio
                     y = (current_bottom + 9.0 * (row_index + 1)) * ratio
-                    self.cubes.append(Cube(x, y, x, y, color=PALETTE['level_up']))
+                    self.cubes.append(Cube(x, y, x, y, color=PALETTE['level_up'], kind='gold'))
         required_width = int(max(c.home_x for c in self.cubes) + 24)
         required_height = int(max(c.home_y for c in self.cubes) + 110)
         candidate_width = max(candidate_width, required_width)
@@ -735,15 +732,16 @@ class PetWindow(QWidget):
             return
         self.update_personality(dt)
         self.idle_phase += dt * 2.4
-        self.blink_timer -= dt
-        if self.blink_timer <= 0 and self.blink_remaining <= 0:
-            self.blink_remaining = 0.16
-            self.blink_timer = random.uniform(2.5, 5.0)
-        self.blink_remaining = max(0.0, self.blink_remaining - dt)
-        self.look_timer -= dt
-        if self.look_timer <= 0:
-            self.look_direction = random.choice((-1, 1))
-            self.look_timer = random.uniform(1.5, 3.5)
+        if self.state not in (State.DND, State.SLEEP):
+            self.blink_timer -= dt
+            if self.blink_timer <= 0 and self.blink_remaining <= 0:
+                self.blink_remaining = 0.16
+                self.blink_timer = random.uniform(2.5, 6.0)
+            self.blink_remaining = max(0.0, self.blink_remaining - dt)
+            self.look_timer -= dt
+            if self.look_timer <= 0:
+                self.look_direction = random.choice((-1, 1))
+                self.look_timer = random.uniform(1.5, 3.5)
         self.yawn_remaining = max(0.0, self.yawn_remaining - dt)
         self.break_tap_remaining = max(0.0, getattr(self, 'break_tap_remaining', 0.0) - dt)
         if self.speech_bubble and not self.speech_bubble.update(dt):
@@ -974,7 +972,7 @@ class PetWindow(QWidget):
         elif self.state == State.SLEEP:
             self.advance_sleep(dt)
         elif self.state == State.IDLE:
-            apply_idle_face(self.cubes, self.idle_phase, self.look_direction, dt)
+            apply_idle_face(self.cubes, self.idle_phase, 0, dt)
         elif (
             self.random_event == 'standing_sleep'
             and self.state_context.get('random_standing_sleep')
@@ -1243,11 +1241,18 @@ class PetWindow(QWidget):
         self.focus_timer.reset('focus')
         self.state_context['focus'] = False
 
+    def apply_pet_layout(self):
+        self.pet_layout = pet_layout(self.pet_size)
+        self.offset_x = self.pet_layout.off_x
+        self.offset_y = self.pet_layout.off_y
+        self.resize(self.pet_layout.win_w, self.pet_layout.win_h)
+
     def set_pet_size(self, size: int):
         """Updates pet cube grid cell size live with bounds [2, 14]."""
         clamped = max(2, min(14, int(size)))
         if clamped != self.pet_size:
             self.pet_size = clamped
+            self.apply_pet_layout()
             if not self._custom_cubes:
                 self.cubes = make_cubes(cell=self.pet_size)
 
@@ -1463,7 +1468,7 @@ class PetWindow(QWidget):
             lit_slots = math.ceil(ring_slots * self.focus_timer.progress())
             ring_color = QColor(PALETTE['focus'] if self.focus_timer.mode == 'focus' else PALETTE['focus_break_color'])
             if self.cubes:
-                cube_size = max(1, self.pet_size - 1)
+                cube_size = self.pet_layout.cube
                 min_x = min(c.x for c in self.cubes)
                 max_x = max(c.x for c in self.cubes) + cube_size
                 min_y = min(c.y for c in self.cubes)
@@ -1537,13 +1542,13 @@ class PetWindow(QWidget):
                             painter.fillRect(int(ax_base + ax * a_cell), int(ay_base + ay * a_cell), a_cell, a_cell, a_color)
 
         # Draw each particle cube
-        cube_size = max(1, self.pet_size - 1)
+        cube_size = self.pet_layout.cube
         offset_x = self.offset_x
         offset_y = self.offset_y
         visible_cubes = self.cubes
         if self.hunger >= 70:
             # Omit central belly cubes to show hunger without changing the grid model.
-            visible_cubes = [c for c in self.cubes if not (32 <= c.home_x <= 56 and 27 <= c.home_y <= 45)]
+            visible_cubes = [c for c in self.cubes if c.kind != 'belly']
         for c in visible_cubes:
             # RAM burden: top cubes rendered with orange burden color
             if self.is_dragging:
@@ -1551,6 +1556,20 @@ class PetWindow(QWidget):
             else:
                 color = QColor(c.color)
 
+            if c.kind in ('eye', 'lid'):
+                x, y = int(c.x) + offset_x, int(c.y) + offset_y
+                palette = kind_colors(c.color)
+                if c.kind == 'lid' or self.state == State.SLEEP or self.blink_remaining > 0:
+                    painter.fillRect(x, y + cube_size // 3, cube_size, max(1, cube_size // 3), QColor(palette['lid']))
+                else:
+                    h = max(1, round(cube_size * 0.6)) if is_late_night(datetime.now().hour) else cube_size
+                    painter.fillRect(x, y, cube_size, h, QColor(PALETTE['white']))
+                    pupil = max(1, round(h * 0.45))
+                    dx = round((cube_size - pupil) * (0.5 + self.look_direction * 0.25))
+                    painter.fillRect(x + dx, y + (h - pupil) // 2, pupil, pupil, QColor(palette['pupil']))
+                continue
+            if c.kind == 'belly' and not self.is_dragging and not self.audio_monitor.is_playing:
+                color = QColor(kind_colors(c.color)['belly'])
             painter.fillRect(
                 int(c.x) + offset_x,
                 int(c.y) + offset_y,
@@ -1568,19 +1587,9 @@ class PetWindow(QWidget):
                     sparkle_color.setAlpha(max(40, min(255, int(80 + self.mood * 1.75))))
                     painter.fillRect(int(self.offset_x + sx), int(self.offset_y + sy), 3, 3, sparkle_color)
 
-        # Face details: eyes blink together; late-night yawns open a pixel mouth.
-        if self.state == State.IDLE:
-            face_color = QColor(PALETTE['white'] if self.mood < 25 else '#17333b')
-            eye_y = int(self.offset_y + 31 + 2.0 * math.sin(self.idle_phase))
-            if self.blink_remaining > 0:
-                painter.fillRect(int(self.offset_x + 35), eye_y + 2, 5, 2, face_color)
-                painter.fillRect(int(self.offset_x + 53), eye_y + 2, 5, 2, face_color)
-            else:
-                look_x = self.look_direction
-                painter.fillRect(int(self.offset_x + 36 + look_x), eye_y, 3, 5, face_color)
-                painter.fillRect(int(self.offset_x + 54 + look_x), eye_y, 3, 5, face_color)
-            if self.yawn_remaining > 0:
-                painter.fillRect(int(self.offset_x + 43), int(self.offset_y + 44), 8, 6, QColor(PALETTE['night']))
+        if self.yawn_remaining > 0 and self.state != State.SLEEP:
+            x, y = self.pet_layout.px(4, 5)
+            painter.fillRect(x, y, cube_size, max(1, int(cube_size * 0.8)), QColor('#04342c'))
 
         if self.speech_bubble and self.speech_bubble.visible_text:
             self.draw_speech_bubble(painter, self.speech_bubble.visible_text)
