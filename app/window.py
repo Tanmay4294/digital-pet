@@ -50,6 +50,7 @@ from app.animation import (
     apply_ripple,
     apply_equalizer_dance,
     apply_morph,
+    apply_rain,
     SpeechBubble,
     apply_idle_face,
     set_equalizer_colors,
@@ -83,6 +84,14 @@ from app.integrations import (
     eligible_foreground_window,
 )
 from app.personality import PetStats, level_for_xp
+
+# WP12 per-reminder durations and speech lines
+REMINDER_SECONDS = {'break': 10.0, 'water': 6.0, 'eyes': 20.0}
+REMINDER_TEXT = {
+    'break': 'Take a break and stretch!',
+    'water': 'Time to drink water',
+    'eyes': 'Look away for 20 seconds',
+}
 
 # Mini 5x5 pixel heart shape for click reaction
 HEART_SHAPE = [
@@ -246,6 +255,8 @@ class PetWindow(QWidget):
         self.download_watcher.start()
 
         self.reminders = Reminders()
+        self.active_reminders = ActiveReminders()
+        self._last_rem_tick = time.monotonic()
         self.reminder_timer = 0.0
         self.reminder_phase = 0.0
 
@@ -378,22 +389,24 @@ class PetWindow(QWidget):
             if removed:
                 self.event_queue.push('usb_unplug')
 
-        # Check health reminders (suppressed in DND, fullscreen, or focus mode)
+        # Check active-time health reminders (WP12: only active time at PC counts)
+        now_rem = time.monotonic()
+        dt_rem, self._last_rem_tick = now_rem - self._last_rem_tick, now_rem
+        idle_sec = self.state_context.get('idle_seconds', 0.0)
         suppressed = bool(
             self.state_context.get('dnd')
             or self.state_context.get('fullscreen')
             or self.state_context.get('focus')
         )
-        due = [
-            k for k in self.reminders.due(suppressed=suppressed)
-            if self.reminders_enabled.get(k, True)
-        ]
-        if due and not self.state_context.get('reminder') and not suppressed:
-            r_type = due[0]
-            self.state_context['reminder'] = r_type
-            self.reminder_timer = 4.0
+        for kind in self.active_reminders.tick(dt_rem, idle_sec, suppressed):
+            if not self.reminders_enabled.get(kind, True) or self.state_context.get('reminder'):
+                continue
+            self.state_context['reminder'] = kind
+            self.reminder_timer = REMINDER_SECONDS.get(kind, 6.0)
             self.reminder_phase = 0.0
-            if r_type == 'water':
+            self.say(REMINDER_TEXT.get(kind, 'Reminder'), lifetime=min(6.0, self.reminder_timer))
+            if kind == 'water':
+                apply_rain(self.cubes, intensity=6.0)
                 for _ in range(8):
                     self.confetti_particles.append(
                         ConfettiParticle(
@@ -402,11 +415,11 @@ class PetWindow(QWidget):
                             color=PALETTE['water']
                         )
                     )
-            elif r_type == 'break':
+            elif kind == 'break':
                 apply_jump(self.cubes, impulse_y=-55.0)
-                # A gentle landing tap accompanies the stretch reminder.
                 self.break_tap_remaining = 0.28
-                self.say('Time for a short break!')
+            elif kind == 'eyes':
+                self.look_direction = 1
 
         # Foreground app context & fullscreen detection
         proc = active_process_name()
@@ -1062,6 +1075,7 @@ class PetWindow(QWidget):
                 for c in self.cubes:
                     spring(c, c.home_x, c.home_y * stretch - (stretch - 1.0) * 18.0 + tap, dt)
             elif r_type == 'eyes':
+                self.look_direction = 1
                 # Gentle blink compression periodically
                 blink = 0.45 if math.sin(self.reminder_phase * 1.5) > 0.7 else 1.0
                 for c in self.cubes:
