@@ -11,7 +11,7 @@ from PySide6.QtGui import QPainter, QColor, QFontMetrics
 from app.colors import kind_colors
 from app.layout import pet_layout, ground_window_y, Gravity, prop_origin
 from app.behavior import WalkPlanner
-from app.cubes import Cube, make_cubes, LEVEL_EXTRAS
+from app.cubes import Cube, make_cubes, morph_to_shape, SHAPE, SLEEP_SHAPE, LEVEL_EXTRAS
 from app.animation import (
     PALETTE,
     spring,
@@ -284,6 +284,7 @@ class PetWindow(QWidget):
         self.next_stagger = None
         self.planner = WalkPlanner()
         self.panic_timer = 0.0
+        self.sweat_timer = 0.0
         self.offline_look_timer = 0.0
 
         # Time delta management
@@ -326,9 +327,12 @@ class PetWindow(QWidget):
         self.cpu_val = snap['cpu']
         self.ram_val = snap['ram']
 
-        # Update hysteresis for CPU panic
+        # Update hysteresis for CPU panic and RAM burden
         self.is_cpu_panic = self.cpu_hysteresis.update(self.cpu_val)
-        self.is_ram_burden = (self.ram_val >= 85.0)
+        if self.ram_val >= 85.0:
+            self.is_ram_burden = True
+        elif self.ram_val < 80.0:
+            self.is_ram_burden = False
 
         # Speed adjustment: slow gait under high RAM load
         self.speed = self.base_speed * 0.5 if self.is_ram_burden else self.base_speed
@@ -692,9 +696,13 @@ class PetWindow(QWidget):
         # Caterpillar hop wave across columns (reverses with direction)
         self.walk_phase += dt * (9.0 if not self.is_ram_burden else 5.0) * speed_mult
         apply_walk_wave(self.cubes, self.walk_phase, self.direction, self.pet_size, dt=dt)
+        if self.is_ram_burden:
+            for c in self.cubes:
+                if c.home_y < 2 * self.pet_size:
+                    c.y += 1.0
 
     def advance_panic(self, dt: float):
-        """CPU panic: 2x speed, jitter shake, scatter every 1.5s at >=99%."""
+        """CPU panic: 2x speed, jitter shake, scatter every 1.5s at >=99%, blue sweat drops."""
         self.advance_position(dt, speed_mult=2.0)
         amp = cpu_jitter_amplitude(self.cpu_val, self.pet_size)
         apply_shake(self.cubes, amp, dt)
@@ -702,6 +710,13 @@ class PetWindow(QWidget):
         if self.cpu_val >= 99.0 and self.panic_timer <= 0.0:
             apply_scatter(self.cubes, intensity=3.0)
             self.panic_timer = 1.5
+        self.sweat_timer += dt
+        if self.sweat_timer >= 0.33:
+            self.sweat_timer = 0.0
+            hx, hy = self.pet_layout.px(4.5, 1.0)
+            self.confetti_particles.append(
+                ConfettiParticle(x=hx, y=hy, color=PALETTE['water'])
+            )
 
     def advance_low_battery(self, dt: float, critical: bool = False):
         """Low/critical battery: ears droop; low battery walks at 60%, critical stands still."""
@@ -733,9 +748,9 @@ class PetWindow(QWidget):
         """White loaf posture with gentle breathing and floating Z cubes."""
         self.sleep_phase += dt * 2.5
 
-        # Loaf posture: compact downward with breathing oscillation
+        # Loaf posture: already sits low in SLEEP_SHAPE, keep gentle breathing
         for c in self.cubes:
-            target_y = c.home_y + 4.0 + 1.5 * math.sin(self.sleep_phase)
+            target_y = c.home_y + 1.5 * math.sin(self.sleep_phase)
             spring(c, c.home_x, target_y, dt, k=60.0, damping=10.0)
 
         # Spawn Z particles periodically
@@ -908,6 +923,8 @@ class PetWindow(QWidget):
                 pass  # Equalizer sets colors directly
             elif self.state == State.TYPING:
                 wanted = PALETTE['typing']
+            elif self.cpu_val >= 70.0:
+                wanted = PALETTE['cpu_warm']
             elif self.state == State.IDLE:
                 wanted = PALETTE['idle']
             elif self._level_up_timer > 0:
@@ -1105,15 +1122,18 @@ class PetWindow(QWidget):
         if new_state == State.CHARGING:
             self.next_stagger = 'bottom_up'
 
-        # Entering Sleep: clear old particles, start loaf
+        # Entering Sleep: morph into loaf shape
+        extras = LEVEL_EXTRAS[min(3, max(1, int(self.level)))]
         if new_state == State.SLEEP:
             self.sleep_phase = 0.0
             self.z_spawn_timer = 0.0
             self.z_particles.clear()
+            self.cubes = morph_to_shape(self.cubes, SLEEP_SHAPE, self.pet_size, extras)
 
-        # Waking from Sleep: clear Z particles, flood color outward from eyes
+        # Waking from Sleep: clear Z particles, rebuild normal shape & flood color from eyes
         if old_state == State.SLEEP and new_state != State.SLEEP:
             self.z_particles.clear()
+            self.cubes = morph_to_shape(self.cubes, SHAPE, self.pet_size, extras)
             self.next_stagger = 'from_eyes'
 
         # Restored from Offline: cyan rebuild animation
@@ -1572,6 +1592,16 @@ class PetWindow(QWidget):
                                 painter.fillRect(int(dx_base + dx * d_cell), int(dy_base + dy * d_cell), d_cell, d_cell, d_color)
             except ValueError:
                 pass
+
+        # Draw RAM burden parcel box above the head
+        if self.is_ram_burden and self.state not in (State.HIDDEN, State.SLEEP, State.DND):
+            ram_color = QColor(PALETTE['ram'])
+            ram_cell = self.prop_cell
+            rx_base, ry_base = self.prop_position(PARCEL_SHAPE, 'above')
+            for ry, rrow in enumerate(PARCEL_SHAPE):
+                for rx, rch in enumerate(rrow):
+                    if rch == '#':
+                        painter.fillRect(int(rx_base + rx * ram_cell), int(ry_base + ry * ram_cell), ram_cell, ram_cell, ram_color)
 
         # Draw active foreground app prop (laptop, globe, headphones)
         if self.active_app_prop and self.state not in (State.HIDDEN, State.DND, State.SLEEP, State.OFFLINE, State.REMINDER):

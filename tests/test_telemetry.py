@@ -179,13 +179,14 @@ def test_telemetry_visual_reaction(qapp, tmp_path):
     window = PetWindow(settings_path=tmp_path / 'settings.json')
     window.base_speed = 48.0
 
-    # Ordinary CPU load preserves the single teal base color.
+    # WP9: CPU 75% transitions smoothly to amber (cpu_warm).
     window.cpu_val = 75.0
     window.ram_val = 50.0
     window.is_cpu_panic = False
     window.is_ram_burden = False
-    window.update_physics(dt=0.016)
-    assert window.cubes[0].color == PALETTE['walk']
+    for _ in range(40):
+        window.update_physics(dt=0.04)
+    assert window.cubes[0].color == PALETTE['cpu_warm']
 
     # Test CPU panic (sustained >= 90%) -> smooth color flow reaches cpu_panic
     window.cpu_val = 92.0
