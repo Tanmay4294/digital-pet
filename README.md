@@ -4,6 +4,16 @@ A Windows desktop companion made from a procedurally animated grid of cubes. It 
 
 ![Digital Cube Pet screenshot](assets/live_verification.png)
 
+
+## What's new
+
+- Music now takes priority over normal charging, so the pet keeps its existing beat-synced dance and rainbow colors while charging. Critical battery and CPU panic still take priority.
+- Window sitting now accounts for display scaling, walks across a restored window's top edge, and falls back to the taskbar when that window closes or minimizes. Feature 26 is sit-only, without behind-window peeking.
+- Tray restart now starts a fresh Python or packaged app after releasing the single-instance lock.
+- The Windows dependency list is UTF-8 and limited to the project's direct packages. Rendering, battery, reminders, and music behavior live in separate modules.
+- Automated Windows coverage includes window edge placement, restart behavior, and dependency installation. Interactive hardware and clean-machine checks remain in the QA matrix below.
+
+
 ## Install and run from source
 
 Requirements: Windows 10/11 and Python 3.11 or later.
