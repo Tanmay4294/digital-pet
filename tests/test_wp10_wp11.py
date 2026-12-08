@@ -1,3 +1,4 @@
+import random
 import time
 import pytest
 from PySide6.QtWidgets import QApplication
@@ -17,10 +18,12 @@ def qapp():
     return app
 
 
-def test_wp10_low_battery_drop_droop_bubble_and_rebuild(qapp, tmp_path):
+def test_wp10_low_battery_drop_droop_bubble_and_rebuild(qapp, tmp_path, monkeypatch):
     w = PetWindow(settings_path=tmp_path / 'settings.json')
     expected = sum(ch != '.' for row in SHAPE for ch in row)
 
+    # Keep a surviving ear available for the droop assertion after both random drops.
+    monkeypatch.setattr('app.animation.random', random.Random(21))
     w.state = State.LOW_BATTERY
     w.transition_state(State.WALK, State.LOW_BATTERY)
     assert w.speech_bubble is not None
