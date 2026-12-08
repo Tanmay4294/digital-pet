@@ -8,9 +8,9 @@ from PySide6.QtWidgets import QWidget, QApplication, QMenu
 from PySide6.QtCore import Qt, QPoint, QTimer
 from PySide6.QtGui import QPainter, QColor, QFontMetrics
 
-from app.colors import kind_colors
+from app.colors import kind_colors, lerp_hex
 from app.layout import pet_layout, ground_window_y, Gravity, prop_origin
-from app.behavior import WalkPlanner
+from app.behavior import WalkPlanner, ActiveReminders
 from app.cubes import Cube, make_cubes, morph_to_shape, SHAPE, SLEEP_SHAPE, LEVEL_EXTRAS
 from app.animation import (
     PALETTE,
@@ -24,6 +24,7 @@ from app.animation import (
     apply_walk_wave,
     apply_shake,
     cpu_jitter_amplitude,
+    drop_cubes,
     set_cubes_color,
     ColorController,
     ease_colors,
@@ -67,6 +68,8 @@ from app.timers import (
     Reminders,
     FocusTimer,
     deadline_status,
+    time_palette,
+    time_speed_factor,
     is_late_night,
 )
 from app.persistence import load_settings, save as save_settings, PATH as SETTINGS_PATH
@@ -286,6 +289,10 @@ class PetWindow(QWidget):
         self.panic_timer = 0.0
         self.sweat_timer = 0.0
         self.offline_look_timer = 0.0
+        self._last_battery_say = -1e9
+        self.full_since: Optional[float] = None
+        self.late_reminder = ActiveReminders({'late': 1800.0})
+        self.late_yawn_timer = 15.0
 
         # Time delta management
         self.last_tick_time = time.monotonic()
@@ -341,6 +348,11 @@ class PetWindow(QWidget):
         mode, color = battery_visual(snap['battery'], snap['plugged'])
         self.power_mode = mode
         self.power_color = color
+        if mode == 'full_gold':
+            if self.full_since is None:
+                self.full_since = time.monotonic()
+        else:
+            self.full_since = None
         if self.last_power_mode is not None and mode != self.last_power_mode:
             self.trigger_power_transition(mode, color)
         self.last_power_mode = mode
@@ -718,6 +730,17 @@ class PetWindow(QWidget):
                 ConfettiParticle(x=hx, y=hy, color=PALETTE['water'])
             )
 
+    def enter_low_battery(self, critical: bool):
+        drop_cubes(self.cubes, 0.25 if critical else 0.12)
+        now = time.monotonic()
+        if now - self._last_battery_say > 600:
+            self._last_battery_say = now
+            self.say('Battery low. Plug me in!')
+
+    def leave_low_battery(self):
+        extras = LEVEL_EXTRAS[min(3, max(1, int(self.level)))]
+        self.cubes = morph_to_shape(self.cubes, SHAPE, self.pet_size, extras)
+
     def advance_low_battery(self, dt: float, critical: bool = False):
         """Low/critical battery: ears droop; low battery walks at 60%, critical stands still."""
         if not critical:
@@ -772,7 +795,9 @@ class PetWindow(QWidget):
                 self.event_queue.pop()
             return
         self.update_personality(dt)
-        self.idle_phase += dt * 2.4
+        now_hour = datetime.now().hour
+        speed_factor = time_speed_factor(now_hour)
+        self.idle_phase += dt * 2.4 * speed_factor
         if self.state not in (State.DND, State.SLEEP):
             self.blink_timer -= dt
             if self.blink_timer <= 0 and self.blink_remaining <= 0:
@@ -856,8 +881,7 @@ class PetWindow(QWidget):
                 )
             self.state_context['focus'] = False
 
-        # Late-night falling stars after midnight (00:00 - 04:59)
-        now_hour = datetime.now().hour
+        # Late-night falling stars, yawn (any non-SLEEP state), and 30m sleep nag
         if is_late_night(now_hour) and self.state not in (State.HIDDEN, State.DND, State.SLEEP):
             if self.yawn_remaining <= 0 and random.random() < dt * 0.035:
                 self.yawn_remaining = 1.2
@@ -867,6 +891,10 @@ class PetWindow(QWidget):
                 self.falling_stars.append(
                     FallingStarParticle(x=self.offset_x + 9.44 * self.pet_size, y=self.offset_y - 3.89 * self.pet_size)
                 )
+            idle = self.state_context.get('idle_seconds', 0.0)
+            suppressed = bool(self.state_context.get('dnd') or self.state_context.get('fullscreen'))
+            if self.late_reminder.tick(dt, idle, suppressed):
+                self.say('It is late. Sleep soon!')
         self.falling_stars = [s for s in self.falling_stars if s.update(dt)]
 
         self.flash_phase += dt * 8.0
@@ -902,7 +930,13 @@ class PetWindow(QWidget):
                 wanted = PALETTE['battery_shed_visual']
             elif self.state == State.CHARGING:
                 if self.power_mode == 'full_gold':
-                    wanted = PALETTE['level_up'] if math.sin(self.flash_phase * 0.6) > 0 else PALETTE['full_gold_light']
+                    if self.full_since is None:
+                        self.full_since = time.monotonic()
+                    if time.monotonic() - self.full_since < 4.0:
+                        wanted = PALETTE['level_up']
+                    else:
+                        pulse = 0.25 * (0.5 + 0.5 * math.sin(time.monotonic() * math.pi))
+                        wanted = lerp_hex(PALETTE['charging'], PALETTE['white'], pulse)
                 else:
                     wanted = self.power_color
             elif self.state == State.OFFLINE:
@@ -934,7 +968,7 @@ class PetWindow(QWidget):
             elif self.focus_timer.running:
                 wanted = PALETTE['focus'] if self.focus_timer.mode == 'focus' else PALETTE['focus_break_color']
             else:
-                wanted = PALETTE['walk']
+                wanted = time_palette(now_hour)
 
         if wanted is not None:
             self.color_ctl.update(self.cubes, wanted, self.next_stagger, self.pet_size)
@@ -1055,7 +1089,7 @@ class PetWindow(QWidget):
         elif self.state == State.IDLE:
             apply_idle_face(self.cubes, self.idle_phase, 0, dt)
         elif self.state == State.WALK and not self.is_paused:
-            self.advance_walk(dt)
+            self.advance_walk(dt, speed_mult=speed_factor)
         else:
             # Idle spring settling to home coordinates
             for c in self.cubes:
@@ -1117,6 +1151,13 @@ class PetWindow(QWidget):
                 cube.alpha = cube.target_alpha = 1.0
             self.show()
             apply_assemble(self.cubes, spread=28.0)
+
+        # Entering/leaving low or critical battery
+        low_states = (State.LOW_BATTERY, State.CRITICAL_BATTERY)
+        if new_state in low_states and old_state not in low_states:
+            self.enter_low_battery(new_state == State.CRITICAL_BATTERY)
+        elif old_state in low_states and new_state not in low_states and new_state != State.SLEEP:
+            self.leave_low_battery()
 
         # Entering Charging: bottom-up green fill stagger
         if new_state == State.CHARGING:
@@ -1458,8 +1499,16 @@ class PetWindow(QWidget):
                                 py = int(z.y + zy * z_cell)
                                 painter.fillRect(px, py, z_cell, z_cell, z_color)
 
-        # Draw charging lightning particle if active
-        if self.lightning_particle and self.lightning_particle.opacity > 0:
+        # Draw charging lightning particle (one-shot) or persistent bolt while CHARGING
+        if self.state == State.CHARGING:
+            l_color = QColor(PALETTE['charging_visual'])
+            l_cell = self.prop_cell
+            lx_base, ly_base = self.prop_position(LIGHTNING_SHAPE, 'above')
+            for ly, lrow in enumerate(LIGHTNING_SHAPE):
+                for lx, lch in enumerate(lrow):
+                    if lch == '#':
+                        painter.fillRect(int(lx_base + lx * l_cell), int(ly_base + ly * l_cell), l_cell, l_cell, l_color)
+        elif self.lightning_particle and self.lightning_particle.opacity > 0:
             l_color = QColor(self.lightning_particle.color)
             l_color.setAlphaF(self.lightning_particle.opacity)
             l_cell = 4

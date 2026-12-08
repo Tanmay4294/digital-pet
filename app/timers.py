@@ -162,3 +162,14 @@ def time_palette(hour: int) -> str:
 def is_late_night(hour: int) -> bool:
     """Returns True after midnight (00:00 - 04:59) for indigo moon & falling stars."""
     return 0 <= hour < 5
+
+
+def time_speed_factor(hour: int) -> float:
+    """Returns circadian speed multiplier: morning 1.15, afternoon 1.0, evening 0.9, night 0.7."""
+    if 6 <= hour < 12:
+        return 1.15
+    if 12 <= hour < 18:
+        return 1.0
+    if 18 <= hour < 22:
+        return 0.9
+    return 0.7
