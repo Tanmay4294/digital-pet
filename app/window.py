@@ -9,8 +9,8 @@ from PySide6.QtCore import Qt, QPoint, QTimer
 from PySide6.QtGui import QPainter, QColor, QFontMetrics
 
 from app.colors import kind_colors
-from app.layout import pet_layout
-from app.cubes import make_cubes, Cube
+from app.layout import pet_layout, ground_window_y, Gravity, prop_origin
+from app.cubes import Cube, make_cubes, LEVEL_EXTRAS
 from app.animation import (
     PALETTE,
     spring,
@@ -21,6 +21,9 @@ from app.animation import (
     apply_dissolve,
     apply_wave,
     set_cubes_color,
+    ColorController,
+    ease_colors,
+    ease_alpha,
     ZParticle,
     Z_SHAPE,
     ShedParticle,
@@ -166,6 +169,8 @@ class PetWindow(QWidget):
             xp=self.settings.get('xp', 0),
         )
         self._grid_growth_level = self.stats.level
+        if not self._custom_cubes:
+            self.cubes = self.level_cubes()
         saved_level = max(1, int(self.settings.get('level', self.stats.level)))
         if self.stats.level < saved_level:
             self.stats.xp = max(self.stats.xp, (saved_level - 1) ** 2 * 100)
@@ -262,12 +267,17 @@ class PetWindow(QWidget):
         self.drag_last_time: Optional[float] = None
         self.drag_velocity_x = 0.0
         self.drag_velocity_y = 0.0
+        self.gravity = None
         self.landing_elapsed = 1.0
         self.landing_duration = 0.80
 
         # Click & Heart reaction
         self.click_cooldown = 0.0
         self.hearts: List[HeartParticle] = []
+
+        # Smooth color & alpha transitions (WP5)
+        self.color_ctl = ColorController()
+        self.next_stagger = None
 
         # Time delta management
         self.last_tick_time = time.monotonic()
@@ -277,7 +287,7 @@ class PetWindow(QWidget):
         screen = QApplication.primaryScreen()
         if screen:
             area = screen.availableGeometry()
-            self.move(area.left() + 60, area.bottom() + 1 - self.pet_layout.feet_bottom)
+            self.move(area.left() + 60, self.ground_y())
 
         # Render & physics loop (~60 FPS)
         self.fullscreen_poll = QTimer(self)
@@ -364,8 +374,8 @@ class PetWindow(QWidget):
                 for _ in range(8):
                     self.confetti_particles.append(
                         ConfettiParticle(
-                            x=self.offset_x + 42.0,
-                            y=self.offset_y + 10.0,
+                            x=self.offset_x + 4.67 * self.pet_size,
+                            y=self.offset_y + 1.11 * self.pet_size,
                             color=PALETTE['water']
                         )
                     )
@@ -467,7 +477,7 @@ class PetWindow(QWidget):
         self.say(f"Level {self.stats.level}!")
         for _ in range(18):
             self.confetti_particles.append(
-                ConfettiParticle(x=self.offset_x + 44.0, y=self.offset_y, color=PALETTE['level_up'])
+                ConfettiParticle(x=self.offset_x + 4.89 * self.pet_size, y=self.offset_y, color=PALETTE['level_up'])
             )
 
     def start_random_event(self):
@@ -475,9 +485,9 @@ class PetWindow(QWidget):
         self.random_event_remaining = 4.0
         self.random_event_timer = random.uniform(120.0, 240.0)
         if self.random_event == 'coin':
-            self.overlay_props.append(OverlayPropParticle([" ## ", "####", " ## "], self.offset_x + 38, self.offset_y - 28, PALETTE['coin'], lifetime=3.5))
+            self.overlay_props.append(OverlayPropParticle([" ## ", "####", " ## "], self.offset_x + 4.22 * self.pet_size, self.offset_y - 3.11 * self.pet_size, PALETTE['coin'], lifetime=3.5))
         elif self.random_event == 'butterfly':
-            self.overlay_props.append(OverlayPropParticle(["# # #", " ### ", "# # #"], self.offset_x + 38, self.offset_y - 30, PALETTE['butterfly'], lifetime=3.5))
+            self.overlay_props.append(OverlayPropParticle(["# # #", " ### ", "# # #"], self.offset_x + 4.22 * self.pet_size, self.offset_y - 3.33 * self.pet_size, PALETTE['butterfly'], lifetime=3.5))
         else:
             self.state_context['random_standing_sleep'] = True
 
@@ -491,54 +501,23 @@ class PetWindow(QWidget):
         if self._custom_cubes or not self.cubes:
             return
         growth_level = max(self.stats.level, int(self.level))
-        growth_steps = max(0, growth_level - self._grid_growth_level)
-        if growth_steps <= 0:
+        if growth_level <= self._grid_growth_level:
             return
         self._grid_growth_level = growth_level
-        ratio = min(1.12, 1.0 + 0.04 * growth_steps)
-        candidate_width = max(self.width(), int(180 * ratio))
-        candidate_height = max(self.height(), int(160 * ratio))
+        self.cubes = self.level_cubes()
+        self.apply_pet_layout()
+
+    def level_cubes(self):
+        extras = LEVEL_EXTRAS[min(3, max(1, self._grid_growth_level))]
+        return make_cubes(cell=self.pet_size, extras=extras)
+
+    def ground_y(self):
         screen = self.screen() or QApplication.primaryScreen()
-        if screen:
-            area = screen.availableGeometry()
-            max_scale = min(area.width() / candidate_width, area.height() / candidate_height, 1.0)
-            ratio *= max_scale
-            candidate_width = max(self.width(), min(area.width(), int(candidate_width * max_scale)))
-            candidate_height = max(self.height(), min(area.height(), int(candidate_height * max_scale)))
-        for cube in self.cubes:
-            cube.home_x *= ratio
-            cube.home_y *= ratio
-            cube.x *= ratio
-            cube.y *= ratio
-            cube.vx *= ratio
-            cube.vy *= ratio
-        add_rows = min(growth_steps, 2)
-        if add_rows:
-            current_bottom = max(c.home_y for c in self.cubes)
-            widest = max(c.home_x for c in self.cubes)
-            for row_index in range(add_rows):
-                count = min(12, 6 + row_index * 2 + growth_level)
-                start_x = max(0.0, (widest - (count - 1) * 9.0) / 2.0)
-                for column_index in range(count):
-                    x = (start_x + column_index * 9.0) * ratio
-                    y = (current_bottom + 9.0 * (row_index + 1)) * ratio
-                    self.cubes.append(Cube(x, y, x, y, color=PALETTE['level_up'], kind='gold'))
-        required_width = int(max(c.home_x for c in self.cubes) + 24)
-        required_height = int(max(c.home_y for c in self.cubes) + 110)
-        candidate_width = max(candidate_width, required_width)
-        candidate_height = max(candidate_height, required_height)
-        if screen:
-            area = screen.availableGeometry()
-            candidate_width = min(candidate_width, area.width())
-            candidate_height = min(candidate_height, area.height())
-        self.pet_size = min(14, max(self.pet_size, int(round(self.pet_size * ratio))))
-        self.resize(candidate_width, candidate_height)
-        if screen:
-            area = screen.availableGeometry()
-            self.move(
-                max(area.left(), min(self.x(), area.right() - self.width() + 1)),
-                max(area.top(), min(self.y(), area.bottom() - self.height() + 1)),
-            )
+        return ground_window_y(screen.availableGeometry().bottom() + 1, self.pet_layout)
+
+    def prop_position(self, shape, anchor='above'):
+        lift = 4 if self._grid_growth_level >= 2 else 1
+        return prop_origin(self.pet_layout, shape, self.prop_cell, anchor, lift)
 
     def update_edge_anchor_target(self):
         if self.is_dragging:
@@ -560,7 +539,7 @@ class PetWindow(QWidget):
         area = screen.availableGeometry()
         # Sit over the upper center, leaving both titlebar corner controls clear.
         target_x = max(area.left(), min((left + right - self.width()) // 2, area.right() - self.width() + 1))
-        target_y = max(area.top(), min(top - self.height() + 22, area.bottom() - self.height() + 1))
+        target_y = max(area.top(), min(top - self.pet_layout.feet_bottom, ground_window_y(area.bottom() + 1, self.pet_layout)))
         if self.anchor_target == QPoint(target_x, target_y):
             return
         self.anchor_return_pos = None
@@ -579,7 +558,7 @@ class PetWindow(QWidget):
         if screen is None:
             return self.pos()
         area = screen.availableGeometry()
-        return QPoint(area.left() + 60, area.bottom() - self.height() + 1)
+        return QPoint(area.left() + 60, self.ground_y())
 
     def advance_edge_anchor(self, dt: float) -> bool:
         target = self.anchor_target or self.anchor_return_pos
@@ -606,18 +585,17 @@ class PetWindow(QWidget):
             self.overlay_props.append(
                 OverlayPropParticle(
                     PARCEL_SHAPE,
-                    x=self.offset_x + 36.0,
-                    y=self.offset_y - 26.0,
+                    *self.prop_position(PARCEL_SHAPE),
                     color=PALETTE['download'],
-                    cell_size=4,
+                    cell_size=self.prop_cell,
                     lifetime=2.0,
                 )
             )
             for _ in range(12):
                 self.confetti_particles.append(
                     ConfettiParticle(
-                        x=self.offset_x + 44.0,
-                        y=self.offset_y + 5.0,
+                        x=self.offset_x + 4.89 * self.pet_size,
+                        y=self.offset_y + 0.56 * self.pet_size,
                         color=PALETTE['download'],
                     )
                 )
@@ -628,10 +606,9 @@ class PetWindow(QWidget):
             self.overlay_props.append(
                 OverlayPropParticle(
                     USB_SHAPE,
-                    x=self.offset_x + 36.0,
-                    y=self.offset_y - 28.0,
+                    *self.prop_position(USB_SHAPE),
                     color=PALETTE['usb'],
-                    cell_size=4,
+                    cell_size=self.prop_cell,
                     lifetime=1.8,
                 )
             )
@@ -653,8 +630,8 @@ class PetWindow(QWidget):
         if mode == 'charging_fill':
             apply_jump(self.cubes, impulse_y=-70.0)
             self.lightning_particle = LightningParticle(
-                x=self.offset_x + 35.0,
-                y=self.offset_y - 25.0,
+                x=self.offset_x + 3.89 * self.pet_size,
+                y=self.offset_y - 2.78 * self.pet_size,
                 color=color
             )
         elif mode == 'full_gold':
@@ -672,6 +649,8 @@ class PetWindow(QWidget):
                 )
 
     def advance_walk(self, dt: float):
+        if self.gravity is not None:
+            return
         if self.edge_anchor_enabled:
             if self.anchor_target is not None or self.anchor_return_pos is not None:
                 self.advance_edge_anchor(dt)
@@ -716,7 +695,7 @@ class PetWindow(QWidget):
         self.z_spawn_timer += dt
         if self.z_spawn_timer >= 0.8:
             self.z_spawn_timer = 0.0
-            self.z_particles.append(ZParticle(x=self.offset_x + 40.0, y=self.offset_y - 20.0))
+            self.z_particles.append(ZParticle(x=self.offset_x + 4.44 * self.pet_size, y=self.offset_y - 2.22 * self.pet_size))
 
         # Update active Z particles
         self.z_particles = [z for z in self.z_particles if z.update(dt)]
@@ -795,8 +774,8 @@ class PetWindow(QWidget):
             for _ in range(30):
                 self.confetti_particles.append(
                     ConfettiParticle(
-                        x=self.offset_x + random.uniform(12.0, 92.0),
-                        y=self.offset_y + random.uniform(-20.0, 35.0),
+                        x=self.offset_x + self.pet_size * random.uniform(1, 9),
+                        y=self.offset_y + self.pet_size * random.uniform(-2, 4),
                         color=random.choice((PALETTE['level_up'], PALETTE['cpu_panic'], PALETTE['click'])),
                     )
                 )
@@ -808,8 +787,8 @@ class PetWindow(QWidget):
             for _ in range(24):
                 self.confetti_particles.append(
                     ConfettiParticle(
-                        x=self.offset_x + random.uniform(12.0, 92.0),
-                        y=self.offset_y + random.uniform(-20.0, 35.0),
+                        x=self.offset_x + self.pet_size * random.uniform(1, 9),
+                        y=self.offset_y + self.pet_size * random.uniform(-2, 4),
                         color=random.choice((PALETTE['focus_break_color'], PALETTE['charging'], PALETTE['level_up'])),
                     )
                 )
@@ -824,7 +803,7 @@ class PetWindow(QWidget):
             if self.star_spawn_timer >= 2.5:
                 self.star_spawn_timer = 0.0
                 self.falling_stars.append(
-                    FallingStarParticle(x=self.offset_x + 85.0, y=self.offset_y - 35.0)
+                    FallingStarParticle(x=self.offset_x + 9.44 * self.pet_size, y=self.offset_y - 3.89 * self.pet_size)
                 )
         self.falling_stars = [s for s in self.falling_stars if s.update(dt)]
 
@@ -840,63 +819,63 @@ class PetWindow(QWidget):
             dance_rate = math.pi * music_bpm / 60.0 if music_bpm > 0 else (1.2 + music_beat * music_beat * 8.5)
             self.music_dance_phase += dt * dance_rate
 
-        # Determine visual color based on state, click, and telemetry
+        # Determine visual color based on state, click, and telemetry (WP5: smooth flow)
+        wanted = None
         if self.is_dragging:
-            set_cubes_color(self.cubes, PALETTE['drag'])
+            wanted = PALETTE['drag']
         elif self.timer_freakout_remaining > 0.0:
             freakout_colors = (PALETTE['cpu_panic'], PALETTE['click'], PALETTE['level_up'])
             color_index = int(self.timer_freakout_phase * 0.35) % len(freakout_colors)
-            set_cubes_color(self.cubes, freakout_colors[color_index])
+            wanted = freakout_colors[color_index]
         elif self.click_cooldown <= 0:
             if self.state == State.DND:
-                set_cubes_color(self.cubes, PALETTE['gray'])
+                wanted = PALETTE['gray']
             elif self.overlay_cooldown > 0 and self.overlay_color:
-                set_cubes_color(self.cubes, self.overlay_color)
+                wanted = self.overlay_color
             elif self.state == State.SLEEP:
-                set_cubes_color(self.cubes, PALETTE['sleep'])
+                wanted = PALETTE['sleep']
             elif self.state == State.CRITICAL_BATTERY:
-                flash_color = PALETTE['battery_critical_visual'] if math.sin(self.flash_phase) > 0 else PALETTE['flash_red_dark']
-                set_cubes_color(self.cubes, flash_color)
+                wanted = PALETTE['battery_critical_visual'] if math.sin(self.flash_phase) > 0 else PALETTE['flash_red_dark']
             elif self.is_cpu_panic or self.state == State.CPU_PANIC:
-                set_cubes_color(self.cubes, PALETTE['cpu_panic'])
+                wanted = PALETTE['cpu_panic']
                 if self.cpu_val >= 99.0:
                     apply_scatter(self.cubes, intensity=3.0)
             elif self.state == State.CHARGING:
                 if self.power_mode == 'full_gold':
-                    gold_color = PALETTE['level_up'] if math.sin(self.flash_phase * 0.6) > 0 else PALETTE['full_gold_light']
-                    set_cubes_color(self.cubes, gold_color)
+                    wanted = PALETTE['level_up'] if math.sin(self.flash_phase * 0.6) > 0 else PALETTE['full_gold_light']
                 else:
-                    set_cubes_color(self.cubes, self.power_color)
+                    wanted = self.power_color
             elif self.state == State.OFFLINE:
-                set_cubes_color(self.cubes, PALETTE['offline'])
+                wanted = PALETTE['offline']
             elif self.state == State.TYPING:
-                set_cubes_color(self.cubes, PALETTE['typing'])
+                wanted = PALETTE['typing']
             elif self.state == State.MUSIC:
                 # Session presence drives the dance; no audio amplitude is measured.
                 pass
             elif self.state == State.IDLE:
-                set_cubes_color(self.cubes, PALETTE['idle'])
+                wanted = PALETTE['idle']
             elif self.state == State.REMINDER:
                 r_type = self.state_context.get('reminder')
                 if r_type == 'break':
-                    set_cubes_color(self.cubes, PALETTE['break'])
+                    wanted = PALETTE['break']
                 elif r_type == 'water':
-                    set_cubes_color(self.cubes, PALETTE['water'])
+                    wanted = PALETTE['water']
                 elif r_type == 'eyes':
-                    set_cubes_color(self.cubes, PALETTE['eyes'])
+                    wanted = PALETTE['eyes']
             elif self._level_up_timer > 0:
-                set_cubes_color(self.cubes, PALETTE['level_up'])
+                wanted = PALETTE['level_up']
             elif self.mood <= 25:
-                set_cubes_color(self.cubes, PALETTE['bored'])
+                wanted = PALETTE['bored']
             elif self.focus_timer.running:
-                set_cubes_color(
-                    self.cubes,
-                    PALETTE['focus'] if self.focus_timer.mode == 'focus' else PALETTE['focus_break_color']
-                )
+                wanted = PALETTE['focus'] if self.focus_timer.mode == 'focus' else PALETTE['focus_break_color']
             elif self.power_mode == 'cube_shed':
-                set_cubes_color(self.cubes, self.power_color)
+                wanted = self.power_color
             else:
-                set_cubes_color(self.cubes, PALETTE['walk'])
+                wanted = PALETTE['walk']
+
+        if wanted is not None:
+            self.color_ctl.update(self.cubes, wanted, self.next_stagger, self.pet_size)
+            self.next_stagger = None
 
         # State-dependent physics update
         if self.is_dragging:
@@ -1012,6 +991,10 @@ class PetWindow(QWidget):
         # Audio color remains the final visual layer over battery and other color states.
         if self.audio_monitor.is_playing and not self.is_dragging and self.state != State.HIDDEN:
             set_equalizer_colors(self.cubes)
+            self.color_ctl.current = None
+        else:
+            ease_colors(self.cubes, dt)
+        ease_alpha(self.cubes, dt)
 
     def poll_fullscreen(self):
         self.state_context['fullscreen'] = is_fullscreen_active(int(self.winId()))
@@ -1033,6 +1016,14 @@ class PetWindow(QWidget):
                 self.transition_state(self.state, new_state)
                 self.state = new_state
 
+        if self.is_dragging or (self.edge_anchor_enabled and self.anchor_target is not None):
+            self.gravity = None
+        if self.gravity is not None and self.state != State.HIDDEN:
+            y, landed = self.gravity.step(dt)
+            self.move(self.x(), round(y))
+            if landed:
+                self.gravity = None
+                self.landing_elapsed = 0.0
         self.update_physics(dt)
         self.update()
 
@@ -1054,21 +1045,23 @@ class PetWindow(QWidget):
             self.show()
             apply_assemble(self.cubes, spread=28.0)
 
+        # Entering Charging: bottom-up green fill stagger
+        if new_state == State.CHARGING:
+            self.next_stagger = 'bottom_up'
+
         # Entering Sleep: clear old particles, start loaf
         if new_state == State.SLEEP:
             self.sleep_phase = 0.0
             self.z_spawn_timer = 0.0
             self.z_particles.clear()
-            set_cubes_color(self.cubes, PALETTE['sleep'])
 
-        # Waking from Sleep: clear Z particles, restore walk color
+        # Waking from Sleep: clear Z particles, flood color outward from eyes
         if old_state == State.SLEEP and new_state != State.SLEEP:
             self.z_particles.clear()
-            set_cubes_color(self.cubes, PALETTE['walk'])
+            self.next_stagger = 'from_eyes'
 
         # Restored from Offline: cyan rebuild animation
         if old_state == State.OFFLINE and new_state not in (State.OFFLINE, State.HIDDEN):
-            set_cubes_color(self.cubes, PALETTE['walk'])
             apply_assemble(self.cubes, spread=28.0)
 
     def mousePressEvent(self, e):
@@ -1112,7 +1105,7 @@ class PetWindow(QWidget):
             if self.is_dragging:
                 # Drag end: trigger landing squash bounce
                 self.is_dragging = False
-                self.landing_elapsed = 0.0
+                self.landing_elapsed = self.landing_duration
                 self.drag_velocity_x = 0.0
                 self.drag_velocity_y = 0.0
                 if self.edge_anchor_enabled:
@@ -1120,9 +1113,8 @@ class PetWindow(QWidget):
                     self.update_edge_anchor_target()
                 color = PALETTE['sleep'] if self.state == State.SLEEP else PALETTE['walk']
                 set_cubes_color(self.cubes, color)
-                for c in self.cubes:
-                    c.vx = 0.0
-                    c.vy = 80.0  # Landing squash impulse downwards, springing back
+                if not (self.edge_anchor_enabled and self.anchor_target is not None):
+                    self.gravity = Gravity(self.y(), self.ground_y())
             elif self.drag_origin is not None:
                 # Click event: jump + pink heart reaction
                 self.on_pet_clicked()
@@ -1158,8 +1150,7 @@ class PetWindow(QWidget):
     def spawn_heart_burst(self):
         """Burst small pixel hearts outward from the pet's center."""
         count = 10
-        center_x = self.offset_x + 45.0
-        center_y = self.offset_y + 27.0
+        center_x, center_y = self.pet_layout.px(4.5, 3.5)
         burst = []
         for index in range(count):
             angle = (2.0 * math.pi * index / count) + random.uniform(-0.14, 0.14)
@@ -1242,6 +1233,7 @@ class PetWindow(QWidget):
         self.state_context['focus'] = False
 
     def apply_pet_layout(self):
+        self.prop_cell = max(1, round(self.pet_size * 0.45))
         self.pet_layout = pet_layout(self.pet_size)
         self.offset_x = self.pet_layout.off_x
         self.offset_y = self.pet_layout.off_y
@@ -1254,7 +1246,10 @@ class PetWindow(QWidget):
             self.pet_size = clamped
             self.apply_pet_layout()
             if not self._custom_cubes:
-                self.cubes = make_cubes(cell=self.pet_size)
+                self.cubes = self.level_cubes()
+            self.update_edge_anchor_target()
+            if not self.anchor_target and not self.is_dragging:
+                self.move(self.x(), self.ground_y())
 
     def set_pet_speed(self, speed: float):
         """Updates base walking speed live with bounds [16, 96]."""
@@ -1404,8 +1399,8 @@ class PetWindow(QWidget):
             q_color = QColor(PALETTE['offline'])
             q_cell = 3
             bob_y = math.sin(self.offline_phase) * 3.0
-            qx_base = self.offset_x + 38
-            qy_base = self.offset_y - 26 + bob_y
+            qx_base = self.offset_x + 4.22 * self.pet_size
+            qy_base = self.offset_y - 2.89 * self.pet_size + bob_y
             for qy, qrow in enumerate(QUESTION_SHAPE):
                 for qx, qch in enumerate(qrow):
                     if qch == '#':
@@ -1447,9 +1442,8 @@ class PetWindow(QWidget):
             shape = WATER_SHAPE if r_type == 'water' else (EYE_SHAPE if r_type == 'eyes' else None)
             if shape:
                 r_color = QColor(PALETTE.get(r_type, PALETTE['walk']))
-                r_cell = 4
-                rx_base = self.offset_x + 36
-                ry_base = self.offset_y - 26 + math.sin(self.reminder_phase) * 2.5
+                r_cell = self.prop_cell
+                rx_base, ry_base = self.prop_position(shape, 'above')
                 for ry, rrow in enumerate(shape):
                     for rx, rch in enumerate(rrow):
                         if rch == '#':
@@ -1478,8 +1472,8 @@ class PetWindow(QWidget):
                 pet_extent = max(max_x - min_x, max_y - min_y)
                 radius = max(20.0, min(40.0, pet_extent / 2 + 10.0))
             else:
-                cx = self.offset_x + 45
-                cy = self.offset_y + 27
+                cx = self.offset_x + 5.0 * self.pet_size
+                cy = self.offset_y + 3.0 * self.pet_size
                 radius = 32.0
             for i in range(lit_slots):
                 angle = -math.pi / 2 + (2 * math.pi * i / ring_slots)
@@ -1490,11 +1484,12 @@ class PetWindow(QWidget):
         # Draw late-night indigo moon & falling stars after midnight
         if is_late_night(datetime.now().hour) and self.state != State.SLEEP:
             m_color = QColor(PALETTE['night'])
-            m_cell = 3
+            m_cell = self.prop_cell
+            moon_x, moon_y = self.prop_position(MOON_SHAPE)
             for my, mrow in enumerate(MOON_SHAPE):
                 for mx, mch in enumerate(mrow):
                     if mch == '#':
-                        painter.fillRect(int(self.offset_x - 16 + mx * m_cell), int(self.offset_y - 24 + my * m_cell), m_cell, m_cell, m_color)
+                        painter.fillRect(int(moon_x + mx * m_cell), int(moon_y + my * m_cell), m_cell, m_cell, m_color)
             for fs in self.falling_stars:
                 if fs.opacity > 0:
                     fs_color = QColor(fs.color)
@@ -1513,9 +1508,8 @@ class PetWindow(QWidget):
                     alpha = 0.6 + 0.4 * abs(math.sin(self.flash_phase * pulse_speed))
                     d_color = QColor(d_color_hex)
                     d_color.setAlphaF(alpha)
-                    d_cell = 3
-                    dx_base = self.offset_x + 92
-                    dy_base = self.offset_y - 22
+                    d_cell = self.prop_cell
+                    dx_base, dy_base = self.prop_position(DEADLINE_SHAPE, 'right')
                     for dy, drow in enumerate(DEADLINE_SHAPE):
                         for dx, dch in enumerate(drow):
                             if dch == '#':
@@ -1533,9 +1527,8 @@ class PetWindow(QWidget):
             if self.active_app_prop in prop_map:
                 a_shape, a_hex = prop_map[self.active_app_prop]
                 a_color = QColor(a_hex)
-                a_cell = 3
-                ax_base = self.offset_x - 24
-                ay_base = self.offset_y + 24
+                a_cell = self.prop_cell
+                ax_base, ay_base = self.prop_position(a_shape, 'left')
                 for ay, arow in enumerate(a_shape):
                     for ax, ach in enumerate(arow):
                         if ach == '#':
@@ -1550,11 +1543,13 @@ class PetWindow(QWidget):
             # Omit central belly cubes to show hunger without changing the grid model.
             visible_cubes = [c for c in self.cubes if c.kind != 'belly']
         for c in visible_cubes:
-            # RAM burden: top cubes rendered with orange burden color
+            if c.alpha <= 0.02:
+                continue
             if self.is_dragging:
                 color = QColor(PALETTE['drag'])
             else:
                 color = QColor(c.color)
+            color.setAlphaF(max(0.0, min(1.0, c.alpha)))
 
             if c.kind in ('eye', 'lid'):
                 x, y = int(c.x) + offset_x, int(c.y) + offset_y
@@ -1582,10 +1577,10 @@ class PetWindow(QWidget):
         if self.mood >= 75 and self.state not in (State.DND, State.HIDDEN, State.SLEEP):
             sparkle_color = QColor(PALETTE['sparkle'])
             sparkle_phase = self.music_phase * 1.7
-            for i, (sx, sy) in enumerate(((22, -9), (67, -15), (100, 7), (8, 19))):
+            for i, (sx, sy) in enumerate(((2, -1), (7, -2), (10, 1), (-1, 2))):
                 if math.sin(sparkle_phase + i * 1.8) > 0.45:
                     sparkle_color.setAlpha(max(40, min(255, int(80 + self.mood * 1.75))))
-                    painter.fillRect(int(self.offset_x + sx), int(self.offset_y + sy), 3, 3, sparkle_color)
+                    painter.fillRect(int(self.offset_x + sx * self.pet_size), int(self.offset_y + sy * self.pet_size), 3, 3, sparkle_color)
 
         if self.yawn_remaining > 0 and self.state != State.SLEEP:
             x, y = self.pet_layout.px(4, 5)
@@ -1657,8 +1652,8 @@ class PetWindow(QWidget):
         text_width = max(metrics.horizontalAdvance(line) for line in lines)
         width = min(max_width, max(40, int(text_width + 16)))
         height = len(lines) * line_height + 12
-        x = max(2, min(self.offset_x + 5, self.width() - width - 2))
-        y = max(2, self.offset_y - height - 24)
+        x = max(2, min((self.width() - width) // 2, self.width() - width - 2))
+        y = max(2, self.offset_y - height - 2 * self.pet_size)
         edge = QColor(PALETTE['white'])
         fill = QColor(PALETTE['tray_background'])
         painter.fillRect(x + 4, y, width - 8, height, fill)

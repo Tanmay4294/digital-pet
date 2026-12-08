@@ -1,13 +1,22 @@
+# app/colors.py
 """Hex color helpers and per-kind color derivation. Pure Python."""
+
+
 def hex_to_rgb(value):
     value = value.lstrip('#')
     return tuple(int(value[i:i + 2], 16) for i in (0, 2, 4))
+
+
 def rgb_to_hex(rgb):
     return '#%02x%02x%02x' % tuple(max(0, min(255, round(v))) for v in rgb)
+
+
 def lerp_hex(a, b, k):
     """Blend color a toward color b by fraction k (0..1)."""
     ra, rb = hex_to_rgb(a), hex_to_rgb(b)
     return rgb_to_hex([x + (y - x) * k for x, y in zip(ra, rb)])
+
+
 def kind_colors(base):
     """Colors for each cube kind, derived from one base color."""
     r, g, b = hex_to_rgb(base)

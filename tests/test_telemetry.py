@@ -68,8 +68,8 @@ def test_apply_scatter():
     # Some cubes must have received non-zero velocity
     assert any(c.vx != 0.0 or c.vy != 0.0 for c in cubes)
 
-def test_context_menu_actions(qapp):
-    window = PetWindow()
+def test_context_menu_actions(qapp, tmp_path):
+    window = PetWindow(settings_path=tmp_path / 'settings.json')
     assert not window.is_paused
 
     # Toggle pause
@@ -121,12 +121,13 @@ def test_music_rainbow_overrides_other_colors_and_resets_on_stop(qapp, tmp_path)
     )
 
     audio_probe.is_playing = False
-    window.update_physics(dt=0.016)
-    assert all(cube.color == window.power_color for cube in window.cubes)
+    for _ in range(40):
+        window.update_physics(dt=0.04)
+    assert all(c.kind != 'body' or c.color == window.power_color for c in window.cubes)
     window.close()
 
-def test_growth_rebuild_adds_cubes_and_stays_on_screen(qapp):
-    window = PetWindow()
+def test_growth_rebuild_adds_cubes_and_stays_on_screen(qapp, tmp_path):
+    window = PetWindow(settings_path=tmp_path / 'settings.json')
     old_count = len(window.cubes)
     window.stats.add_xp(300)
     window._sync_stats()
@@ -173,8 +174,8 @@ def test_context_menu_is_dark_and_does_not_draw_extra_panel(qapp, monkeypatch):
     assert not captured['overlay_exists']
     window.close()
 
-def test_telemetry_visual_reaction(qapp):
-    window = PetWindow()
+def test_telemetry_visual_reaction(qapp, tmp_path):
+    window = PetWindow(settings_path=tmp_path / 'settings.json')
     window.base_speed = 48.0
 
     # Ordinary CPU load preserves the single teal base color.
@@ -185,10 +186,11 @@ def test_telemetry_visual_reaction(qapp):
     window.update_physics(dt=0.016)
     assert window.cubes[0].color == PALETTE['walk']
 
-    # Test CPU panic (sustained >= 90%)
+    # Test CPU panic (sustained >= 90%) -> smooth color flow reaches cpu_panic
     window.cpu_val = 92.0
     window.is_cpu_panic = True
-    window.update_physics(dt=0.016)
+    for _ in range(40):
+        window.update_physics(dt=0.04)
     assert window.cubes[0].color == PALETTE['cpu_panic']
 
     # Test RAM burden (>= 85%): speed halved to 24.0, is_ram_burden True
@@ -200,7 +202,8 @@ def test_telemetry_visual_reaction(qapp):
     window.speed = window.base_speed * 0.5 if window.is_ram_burden else window.base_speed
     assert window.is_ram_burden
     assert window.speed == 24.0
-    window.update_physics(0.016)
-    assert all(c.color == PALETTE['walk'] for c in window.cubes)
+    for _ in range(40):
+        window.update_physics(0.04)
+    assert all(c.kind != 'body' or c.color == PALETTE['walk'] for c in window.cubes)
 
     window.close()

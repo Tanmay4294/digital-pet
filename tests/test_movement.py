@@ -12,8 +12,8 @@ def qapp():
         app = QApplication([])
     return app
 
-def test_advance_walk_movement(qapp):
-    window = PetWindow()
+def test_advance_walk_movement(qapp, tmp_path):
+    window = PetWindow(settings_path=tmp_path / 'settings.json')
     initial_x = window.x()
     window.advance_walk(dt=0.1)
     # Window should have moved horizontally according to direction * speed * dt
@@ -21,8 +21,8 @@ def test_advance_walk_movement(qapp):
     assert window.walk_phase > 0.0
     window.close()
 
-def test_boundary_reversal(qapp):
-    window = PetWindow()
+def test_boundary_reversal(qapp, tmp_path):
+    window = PetWindow(settings_path=tmp_path / 'settings.json')
     screen = window.screen()
     if screen:
         area = screen.availableGeometry()
@@ -69,8 +69,8 @@ def test_click_distinct_from_drag(qapp):
     
     window.close()
 
-def test_drag_and_landing_squash(qapp):
-    window = PetWindow()
+def test_drag_and_landing_squash(qapp, tmp_path):
+    window = PetWindow(settings_path=tmp_path / 'settings.json')
     for cube in window.cubes:
         cube.x = cube.home_x
         cube.y = cube.home_y
@@ -102,9 +102,11 @@ def test_drag_and_landing_squash(qapp):
     assert window.cubes[0].color == PALETTE['drag']
     window.is_ram_burden = True
     window.update_physics(dt=0.016)
-    assert all(c.color == PALETTE['drag'] for c in window.cubes)
     # Cubes on the trailing side lag behind the cursor under spring physics.
     assert window.cubes[0].x < window.cubes[0].home_x
+    for _ in range(40):
+        window.update_physics(dt=0.04)
+    assert all(c.kind != 'body' or c.color == PALETTE['drag'] for c in window.cubes)
     
     # Release after drag: triggers landing squash bounce, resets color to walk
     release_event = QMouseEvent(
@@ -119,8 +121,18 @@ def test_drag_and_landing_squash(qapp):
     
     assert not window.is_dragging
     assert window.cubes[0].color == PALETTE['walk']
-    # Cube vertical velocity should reflect landing squash (positive downwards impulse)
-    assert window.cubes[0].vy > 0
+    # WP3: releasing above ground starts Gravity instead of squashing in mid-air
+    if window.y() < window.ground_y():
+        assert window.gravity is not None
+        while window.gravity is not None:
+            y, landed = window.gravity.step(0.04)
+            window.move(window.x(), round(y))
+            if landed:
+                window.gravity = None
+                window.landing_elapsed = 0.0
+        window.update_physics(0.016)
+    # Cube vertical velocity or position should reflect landing squash
+    assert window.cubes[0].vy > 0 or window.cubes[0].y > window.cubes[0].home_y
 
     # The landing settle progresses from the top row toward the bottom row.
     for cube in window.cubes:

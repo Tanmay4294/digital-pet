@@ -1,6 +1,9 @@
+import math
 from math import cos, exp, pi, sin
 import random
 from typing import List, Optional
+
+from app.colors import hex_to_rgb, kind_colors, lerp_hex, rgb_to_hex
 
 # Phase 7 Palette centralized reference
 PALETTE = {
@@ -59,14 +62,15 @@ EFFECTS = ('wave', 'scatter', 'fall', 'assemble', 'dissolve', 'ripple', 'orbit',
 PROPS = ('heart', 'zzz', 'laptop', 'headphones', 'globe', 'moon', 'battery', 'lightning', 'usb', 'parcel', 'water_drop', 'eye', 'deadline_sign', 'coin', 'butterfly')
 
 def spring(cube, target_x: float, target_y: float, dt: float, k: float = 75.0, damping: float = 14.0):
-    """
-    Update a cube particle's position towards (target_x, target_y) using damped spring physics.
-    Clamps dt to 0.04 to prevent instability on frame drops.
-    """
+    """REPLACEMENT for the old spring(): identical physics, plus a start delay."""
     dt = min(dt, 0.04)
+    delay = getattr(cube, 'delay', 0.0)
+    if delay > 0:  # staggered effects: wait, then move
+        cube.delay = max(0.0, delay - dt)
+        return
     cube.vx += (target_x - cube.x) * k * dt
     cube.vy += (target_y - cube.y) * k * dt
-    decay = exp(-damping * dt)
+    decay = math.exp(-damping * dt)
     cube.vx *= decay
     cube.vy *= decay
     cube.x += cube.vx * dt
@@ -496,3 +500,112 @@ def set_cubes_color(cubes: List, color: str):
     """
     for c in cubes:
         c.color = color
+
+
+def set_target_color(cubes, base_hex, stagger=None, cell=9, rows=8):
+    """Choose a new color. Cubes fade to it; they never snap.
+    stagger='bottom_up' fills like a battery; 'from_eyes' floods outward from the face."""
+    palette = kind_colors(base_hex)
+    for c in cubes:
+        c.target_color = palette.get(getattr(c, 'kind', 'body'), palette['body'])
+        col, row = c.home_x / cell, c.home_y / cell
+        if stagger == 'bottom_up':
+            c.color_delay = max(0.0, (rows - 1 - row)) * 0.09
+        elif stagger == 'from_eyes':
+            c.color_delay = math.hypot(col - 4, row - 4) * 0.07
+        else:
+            c.color_delay = 0.0
+
+
+def ease_colors(cubes, dt, rate=6.0):
+    """Call once per frame. Each channel moves at least 1 step, so it always arrives."""
+    k = min(1.0, rate * dt)
+    for c in cubes:
+        if c.color_delay > 0:
+            c.color_delay = max(0.0, c.color_delay - dt)
+        elif c.target_color and c.color != c.target_color:
+            out = []
+            for a, b in zip(hex_to_rgb(c.color), hex_to_rgb(c.target_color)):
+                d = b - a
+                step = d * k
+                if d and abs(step) < 1.0:
+                    step = 1.0 if d > 0 else -1.0
+                out.append(b if abs(step) >= abs(d) else a + step)
+            c.color = rgb_to_hex(out)
+
+
+def ease_alpha(cubes, dt, rate=6.0):
+    k = min(1.0, rate * dt)
+    for c in cubes:
+        c.alpha += (c.target_alpha - c.alpha) * k
+
+
+class ColorController:
+    """Call update(desired_hex) every frame. It only retargets when the color changes."""
+
+    def __init__(self):
+        self.current = None
+
+    def update(self, cubes, desired_hex, stagger=None, cell=9, rows=8):
+        if desired_hex != self.current:
+            self.current = desired_hex
+            set_target_color(cubes, desired_hex, stagger, cell, rows)
+
+
+def apply_walk_wave(cubes, phase, direction, cell, amplitude=0.45, dt=0.016):
+    """Caterpillar hop: each COLUMN hops in turn, front to back. Flips with direction."""
+    for c in cubes:
+        column = c.home_x / cell
+        s = math.sin(phase - column * 0.7 * direction)
+        lift = max(0.0, s) * amplitude * cell  # only the positive half hops
+        spring(c, c.home_x, c.home_y - lift, dt)
+
+
+def drop_cubes(cubes, fraction):
+    """Low battery: some cubes fall off one by one and fade out."""
+    for c in cubes:
+        if c.kind in ('body', 'belly') and random.random() < fraction:
+            c.home_y += 70
+            c.target_alpha = 0.0
+            c.delay = random.uniform(0.0, 0.8)
+
+
+def ring_positions(count, phase, cx, cy, rx, ry):
+    """Orbit positions for the Pomodoro ring (one cube per slot)."""
+    return [
+        (cx + math.cos(phase + 2 * math.pi * i / max(count, 1)) * rx,
+         cy + math.sin(phase + 2 * math.pi * i / max(count, 1)) * ry)
+        for i in range(count)
+    ]
+
+
+def ring_count(fraction_left, slots=10):
+    return max(1, math.ceil(slots * max(0.0, min(1.0, fraction_left)))) if fraction_left > 0 else 0
+
+
+def ripple_offset(column, age, strength=1.0, mid=4.0, cell=9):
+    """Vertical lift (px) for one column of a ripple that started `age` seconds ago.
+    Start one ripple per KEY PRESS; it travels outward from the middle of the body."""
+    if age < 0 or age >= 1.0:
+        return 0.0
+    front = age * 9.0
+    amp = max(0.0, 1.0 - abs(abs(column - mid) - front) / 1.6)
+    return -amp * (1.0 - age) * strength * 0.9 * cell
+
+
+def cpu_jitter_amplitude(cpu, cell):
+    """Shake strength in pixels: none below 70 %, ramps up to 0.22 cell at 100 %."""
+    if cpu < 70.0:
+        return 0.0
+    return min(1.0, (cpu - 70.0) / 30.0) * 0.22 * cell
+
+
+def apply_shake(cubes, amplitude, dt=0.016):
+    """Per-frame random shake around home. Use instead of plain spring() while panicking."""
+    for c in cubes:
+        spring(
+            c,
+            c.home_x + random.uniform(-amplitude, amplitude),
+            c.home_y + random.uniform(-amplitude, amplitude),
+            dt,
+        )

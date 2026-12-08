@@ -29,8 +29,8 @@ def test_z_particle_lifecycle():
     alive = z.update(1.5)
     assert not alive  # expired
 
-def test_window_sleep_and_wake(qapp):
-    window = PetWindow()
+def test_window_sleep_and_wake(qapp, tmp_path):
+    window = PetWindow(settings_path=tmp_path / 'settings.json')
     assert window.state == State.WALK
 
     # 1. Trigger SLEEP state via state context (idle >= 300s)
@@ -38,8 +38,11 @@ def test_window_sleep_and_wake(qapp):
     window.state = State.SLEEP
     window.transition_state(State.WALK, State.SLEEP)
 
-    # In sleep state: cubes turn white loaf color
-    assert window.cubes[0].color == PALETTE['sleep']
+    # Smooth color flow: after ~1.5s of updates, body cubes reach white loaf color
+    for _ in range(40):
+        window.update_physics(dt=0.04)
+    body_cube = next(c for c in window.cubes if c.kind == 'body')
+    assert body_cube.color == PALETTE['sleep']
 
     # Advance sleep animation
     window.advance_sleep(dt=0.9)
@@ -50,9 +53,12 @@ def test_window_sleep_and_wake(qapp):
     window.state_context['idle_seconds'] = 0.0
     window.transition_state(State.SLEEP, State.WALK)
     window.state = State.WALK
+    assert window.next_stagger == 'from_eyes'
+    for _ in range(60):
+        window.update_physics(dt=0.04)
 
     # Cubes restore walk color and Z particles are cleared
-    assert window.cubes[0].color == PALETTE['walk']
+    assert body_cube.color == PALETTE['walk']
     assert len(window.z_particles) == 0
 
     window.close()

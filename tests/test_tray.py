@@ -21,8 +21,8 @@ def test_single_instance_lock():
     lock1.release()
     lock2.release()
 
-def test_tray_icon_and_actions(qapp):
-    window = PetWindow()
+def test_tray_icon_and_actions(qapp, tmp_path):
+    window = PetWindow(settings_path=tmp_path / 'settings.json')
     tray = PetTrayIcon(window)
     assert tray is not None
     assert tray.toolTip() == "Digital Cube Pet"

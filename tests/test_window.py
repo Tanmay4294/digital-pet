@@ -31,6 +31,7 @@ def test_pet_window_properties(qapp):
     window.close()
 
 def test_face_pixels_across_states(qapp, tmp_path, monkeypatch):
+    from PySide6.QtGui import QImage
     from app.states import State
     from app.colors import kind_colors
     window = PetWindow(settings_path=tmp_path / 'face.json')
@@ -42,19 +43,26 @@ def test_face_pixels_across_states(qapp, tmp_path, monkeypatch):
         eye = next(c for c in window.cubes if c.kind == 'eye')
         x, y = int(eye.x) + window.offset_x, int(eye.y) + window.offset_y
         window.hunger = 100
+
+        def render_image():
+            img = QImage(window.size(), QImage.Format_ARGB32_Premultiplied)
+            img.fill(0)
+            window.render(img)
+            return img
+
         for state in (State.WALK, State.IDLE, State.CHARGING, State.OFFLINE):
             window.state = state
-            assert window.grab().toImage().pixelColor(x, y).name() == '#ffffff'
+            assert render_image().pixelColor(x, y).name() == '#ffffff'
         window.state = State.SLEEP
-        image = window.grab().toImage()
+        image = render_image()
         assert image.pixelColor(x, y).alpha() == 0
         assert image.pixelColor(x, y + 2).name() == kind_colors(eye.color)['lid']
         window.state = State.WALK
         window.blink_remaining = 0.1
-        assert window.grab().toImage().pixelColor(x, y).alpha() == 0
+        assert render_image().pixelColor(x, y).alpha() == 0
         window.blink_remaining = 0
         monkeypatch.setattr('app.window.is_late_night', lambda hour: True)
-        image = window.grab().toImage()
+        image = render_image()
         assert image.pixelColor(x, y).name() == '#ffffff'
         assert image.pixelColor(x, y + 6).alpha() == 0
     finally:
