@@ -99,8 +99,9 @@ def test_context_menu_actions(qapp, tmp_path):
     (State.CHARGING, State.CHARGING, 'charging'),
 ])
 def test_music_rainbow_overrides_other_colors_and_resets_on_stop(
-    qapp, tmp_path, playing_state, stopped_state, color
+    qapp, tmp_path, playing_state, stopped_state, color, monkeypatch
 ):
+    monkeypatch.setattr('app.window.time_palette', lambda hour: PALETTE['walk'])
     class AudioProbe:
         is_playing = True
         level = 0.65
@@ -180,7 +181,8 @@ def test_context_menu_is_dark_and_does_not_draw_extra_panel(qapp, monkeypatch):
     assert not captured['overlay_exists']
     window.close()
 
-def test_telemetry_visual_reaction(qapp, tmp_path):
+def test_telemetry_visual_reaction(qapp, tmp_path, monkeypatch):
+    monkeypatch.setattr('app.window.time_palette', lambda hour: PALETTE['walk'])
     window = PetWindow(settings_path=tmp_path / 'settings.json')
     window.base_speed = 48.0
 

@@ -29,7 +29,8 @@ def test_z_particle_lifecycle():
     alive = z.update(1.5)
     assert not alive  # expired
 
-def test_window_sleep_and_wake(qapp, tmp_path):
+def test_window_sleep_and_wake(qapp, tmp_path, monkeypatch):
+    monkeypatch.setattr('app.window.time_palette', lambda hour: PALETTE['walk'])
     window = PetWindow(settings_path=tmp_path / 'settings.json')
     assert window.state == State.WALK
 
