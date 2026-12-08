@@ -35,19 +35,18 @@ def set_autostart(enabled: bool, executable: str = '', run_key: str = RUN_KEY, v
     """
     if winreg is None:
         return
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, run_key, 0, winreg.KEY_SET_VALUE) as h:
-        if enabled:
-            cmd = str(executable).strip()
-            if not cmd:
-                cmd = get_autostart_command()
-            elif not cmd.startswith('"'):
+    if enabled:
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, run_key, 0, winreg.KEY_SET_VALUE) as h:
+            cmd = str(executable).strip() or get_autostart_command()
+            if executable and not cmd.startswith('"'):
                 cmd = f'"{cmd}"'
             winreg.SetValueEx(h, value_name, 0, winreg.REG_SZ, cmd)
-        else:
-            try:
+    else:
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, run_key, 0, winreg.KEY_SET_VALUE) as h:
                 winreg.DeleteValue(h, value_name)
-            except FileNotFoundError:
-                pass
+        except FileNotFoundError:
+            pass
 
 
 def is_autostart_enabled(run_key: str = RUN_KEY, value_name: str = AUTOSTART_VALUE_NAME) -> bool:
