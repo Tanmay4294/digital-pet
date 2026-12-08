@@ -109,7 +109,7 @@ def test_music_rainbow_overrides_other_colors_and_resets_on_stop(qapp, tmp_path)
     window.audio_monitor.stop()
     audio_probe = AudioProbe()
     window.audio_monitor = audio_probe
-    window.state = State.CHARGING
+    window.state = State.MUSIC
     window.power_color = PALETTE['charging']
     window.is_paused = True
     window.landing_elapsed = window.landing_duration
@@ -121,9 +121,10 @@ def test_music_rainbow_overrides_other_colors_and_resets_on_stop(qapp, tmp_path)
     )
 
     audio_probe.is_playing = False
+    window.state = State.WALK
     for _ in range(40):
         window.update_physics(dt=0.04)
-    assert all(c.kind != 'body' or c.color == window.power_color for c in window.cubes)
+    assert all(c.kind != 'body' or c.color == PALETTE['walk'] for c in window.cubes)
     window.close()
 
 def test_growth_rebuild_adds_cubes_and_stays_on_screen(qapp, tmp_path):

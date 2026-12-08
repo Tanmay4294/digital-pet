@@ -22,6 +22,8 @@ from app.animation import (
     apply_dissolve,
     apply_wave,
     apply_walk_wave,
+    apply_shake,
+    cpu_jitter_amplitude,
     set_cubes_color,
     ColorController,
     ease_colors,
@@ -281,6 +283,8 @@ class PetWindow(QWidget):
         self.color_ctl = ColorController()
         self.next_stagger = None
         self.planner = WalkPlanner()
+        self.panic_timer = 0.0
+        self.offline_look_timer = 0.0
 
         # Time delta management
         self.last_tick_time = time.monotonic()
@@ -651,25 +655,23 @@ class PetWindow(QWidget):
                     ShedParticle(x=self.offset_x + c.x, y=self.offset_y + c.y, color=color)
                 )
 
-    def advance_walk(self, dt: float):
+    def advance_position(self, dt: float, speed_mult: float = 1.0) -> bool:
+        """Moves window horizontally along taskbar; returns False if walking is suppressed."""
         if self.gravity is not None:
-            return
+            return False
         if self.edge_anchor_enabled:
             if self.anchor_target is not None or self.anchor_return_pos is not None:
                 self.advance_edge_anchor(dt)
-            for c in self.cubes:
-                spring(c, c.home_x, c.home_y, dt)
-            return
-
+            return False
         if self.is_paused:
-            return
+            return False
 
         screen = self.screen()
         if not screen:
-            return
+            return False
         area = screen.availableGeometry()
 
-        next_x = self.x() + round(self.direction * self.speed * dt)
+        next_x = self.x() + round(self.direction * self.speed * speed_mult * dt)
         max_x = area.right() - self.width() + 1
         if next_x < area.left() or next_x > max_x:
             self.direction *= -1
@@ -677,15 +679,59 @@ class PetWindow(QWidget):
             self.move(clamped_x, self.y())
         else:
             self.move(next_x, self.y())
+        return True
 
+    def advance_walk(self, dt: float, speed_mult: float = 1.0):
+        moved = self.advance_position(dt, speed_mult=speed_mult)
+        if self.edge_anchor_enabled and not moved:
+            for c in self.cubes:
+                spring(c, c.home_x, c.home_y, dt)
+            return
+        if not moved:
+            return
         # Caterpillar hop wave across columns (reverses with direction)
-        self.walk_phase += dt * (9.0 if not self.is_ram_burden else 5.0)
+        self.walk_phase += dt * (9.0 if not self.is_ram_burden else 5.0) * speed_mult
         apply_walk_wave(self.cubes, self.walk_phase, self.direction, self.pet_size, dt=dt)
+
+    def advance_panic(self, dt: float):
+        """CPU panic: 2x speed, jitter shake, scatter every 1.5s at >=99%."""
+        self.advance_position(dt, speed_mult=2.0)
+        amp = cpu_jitter_amplitude(self.cpu_val, self.pet_size)
+        apply_shake(self.cubes, amp, dt)
+        self.panic_timer -= dt
+        if self.cpu_val >= 99.0 and self.panic_timer <= 0.0:
+            apply_scatter(self.cubes, intensity=3.0)
+            self.panic_timer = 1.5
+
+    def advance_low_battery(self, dt: float, critical: bool = False):
+        """Low/critical battery: ears droop; low battery walks at 60%, critical stands still."""
+        if not critical:
+            self.advance_position(dt, speed_mult=0.6)
+        for c in self.cubes:
+            droop = 0.4 * self.pet_size if c.home_y < 2 * self.pet_size else 0.0
+            spring(c, c.home_x, c.home_y + droop, dt)
+
+    def advance_charging(self, dt: float):
+        """Charging: stands still while green fills bottom-up."""
+        for c in self.cubes:
+            spring(c, c.home_x, c.home_y, dt)
+
+    def advance_offline(self, dt: float):
+        """Offline: stands still and looks left/right every 0.8s."""
+        self.offline_look_timer += dt
+        if self.offline_look_timer >= 0.8:
+            self.offline_look_timer = 0.0
+            self.look_direction *= -1
+        for c in self.cubes:
+            spring(c, c.home_x, c.home_y, dt)
+
+    def advance_pomodoro(self, dt: float):
+        """Pomodoro focus: walks calmly at 60% speed."""
+        self.advance_walk(dt, speed_mult=0.6)
 
     def advance_sleep(self, dt: float):
         """White loaf posture with gentle breathing and floating Z cubes."""
         self.sleep_phase += dt * 2.5
-        set_cubes_color(self.cubes, PALETTE['sleep'])
 
         # Loaf posture: compact downward with breathing oscillation
         for c in self.cubes:
@@ -820,7 +866,7 @@ class PetWindow(QWidget):
             dance_rate = math.pi * music_bpm / 60.0 if music_bpm > 0 else (1.2 + music_beat * music_beat * 8.5)
             self.music_dance_phase += dt * dance_rate
 
-        # Determine visual color based on state, click, and telemetry (WP5: smooth flow)
+        # Determine visual color based on state, click, and telemetry (WP5 + WP7 priority order)
         wanted = None
         if self.is_dragging:
             wanted = PALETTE['drag']
@@ -829,18 +875,16 @@ class PetWindow(QWidget):
             color_index = int(self.timer_freakout_phase * 0.35) % len(freakout_colors)
             wanted = freakout_colors[color_index]
         elif self.click_cooldown <= 0:
-            if self.state == State.DND:
-                wanted = PALETTE['gray']
-            elif self.overlay_cooldown > 0 and self.overlay_color:
+            if self.overlay_cooldown > 0 and self.overlay_color:
                 wanted = self.overlay_color
-            elif self.state == State.SLEEP:
-                wanted = PALETTE['sleep']
+            elif self.state == State.DND:
+                wanted = PALETTE['gray']
             elif self.state == State.CRITICAL_BATTERY:
                 wanted = PALETTE['battery_critical_visual'] if math.sin(self.flash_phase) > 0 else PALETTE['flash_red_dark']
-            elif self.is_cpu_panic or self.state == State.CPU_PANIC:
+            elif self.state == State.CPU_PANIC or self.is_cpu_panic:
                 wanted = PALETTE['cpu_panic']
-                if self.cpu_val >= 99.0:
-                    apply_scatter(self.cubes, intensity=3.0)
+            elif self.state == State.LOW_BATTERY:
+                wanted = PALETTE['battery_shed_visual']
             elif self.state == State.CHARGING:
                 if self.power_mode == 'full_gold':
                     wanted = PALETTE['level_up'] if math.sin(self.flash_phase * 0.6) > 0 else PALETTE['full_gold_light']
@@ -848,13 +892,6 @@ class PetWindow(QWidget):
                     wanted = self.power_color
             elif self.state == State.OFFLINE:
                 wanted = PALETTE['offline']
-            elif self.state == State.TYPING:
-                wanted = PALETTE['typing']
-            elif self.state == State.MUSIC:
-                # Session presence drives the dance; no audio amplitude is measured.
-                pass
-            elif self.state == State.IDLE:
-                wanted = PALETTE['idle']
             elif self.state == State.REMINDER:
                 r_type = self.state_context.get('reminder')
                 if r_type == 'break':
@@ -863,14 +900,22 @@ class PetWindow(QWidget):
                     wanted = PALETTE['water']
                 elif r_type == 'eyes':
                     wanted = PALETTE['eyes']
+            elif self.state == State.SLEEP:
+                wanted = PALETTE['sleep']
+            elif self.state == State.POMODORO:
+                wanted = PALETTE['focus'] if self.focus_timer.mode == 'focus' else PALETTE['focus_break_color']
+            elif self.state == State.MUSIC:
+                pass  # Equalizer sets colors directly
+            elif self.state == State.TYPING:
+                wanted = PALETTE['typing']
+            elif self.state == State.IDLE:
+                wanted = PALETTE['idle']
             elif self._level_up_timer > 0:
                 wanted = PALETTE['level_up']
             elif self.mood <= 25:
                 wanted = PALETTE['bored']
             elif self.focus_timer.running:
                 wanted = PALETTE['focus'] if self.focus_timer.mode == 'focus' else PALETTE['focus_break_color']
-            elif self.power_mode == 'cube_shed':
-                wanted = self.power_color
             else:
                 wanted = PALETTE['walk']
 
@@ -916,8 +961,6 @@ class PetWindow(QWidget):
                 cube.y = cube.home_y + math.cos(phase * 1.13) * amplitude
                 cube.vx = 0.0
                 cube.vy = 0.0
-        elif self.audio_monitor.is_playing and self.state != State.HIDDEN:
-            apply_equalizer_dance(self.cubes, self.music_phase, intensity=music_level, dt=dt, beat=music_beat, dance_phase=self.music_dance_phase, bpm=music_bpm)
         elif self.landing_elapsed < self.landing_duration:
             self.landing_elapsed = min(self.landing_duration, self.landing_elapsed + dt)
             min_y = min((c.home_y for c in self.cubes), default=0.0)
@@ -949,23 +992,16 @@ class PetWindow(QWidget):
             # Gray compact DND posture
             for c in self.cubes:
                 spring(c, c.home_x * 0.9 + 4.0, c.home_y * 0.9 + 6.0, dt)
-        elif self.state == State.SLEEP:
-            self.advance_sleep(dt)
-        elif self.state == State.IDLE:
-            apply_idle_face(self.cubes, self.idle_phase, 0, dt)
-        elif (
-            self.random_event == 'standing_sleep'
-            and self.state_context.get('random_standing_sleep')
-            and self.random_event_remaining > 0
-            and self.state not in (State.HIDDEN, State.DND, State.CRITICAL_BATTERY, State.CPU_PANIC, State.CHARGING, State.OFFLINE, State.REMINDER)
-            and not self.state_context.get('focus')
-        ):
-            for c in self.cubes:
-                spring(c, c.home_x, c.home_y + 3.0 + 1.5 * math.sin(self.random_sleep_phase), dt)
-        elif self.state == State.TYPING:
-            apply_ripple(self.cubes, self.music_phase, speed=self.state_context.get('typing_rate', 0.0), dt=dt)
-        elif self.state == State.MUSIC:
-            apply_equalizer_dance(self.cubes, self.music_phase, intensity=music_level, dt=dt, beat=music_beat, dance_phase=self.music_dance_phase, bpm=music_bpm)
+        elif self.state == State.CRITICAL_BATTERY:
+            self.advance_low_battery(dt, critical=True)
+        elif self.state == State.CPU_PANIC:
+            self.advance_panic(dt)
+        elif self.state == State.LOW_BATTERY:
+            self.advance_low_battery(dt, critical=False)
+        elif self.state == State.CHARGING:
+            self.advance_charging(dt)
+        elif self.state == State.OFFLINE:
+            self.advance_offline(dt)
         elif self.state == State.REMINDER:
             r_type = self.state_context.get('reminder')
             if r_type == 'break':
@@ -982,15 +1018,34 @@ class PetWindow(QWidget):
             else:
                 for c in self.cubes:
                     spring(c, c.home_x, c.home_y, dt)
-        elif self.state != State.HIDDEN and not self.is_paused:
+        elif self.state == State.SLEEP:
+            self.advance_sleep(dt)
+        elif (
+            self.random_event == 'standing_sleep'
+            and self.state_context.get('random_standing_sleep')
+            and self.random_event_remaining > 0
+            and self.state not in (State.HIDDEN, State.DND, State.CRITICAL_BATTERY, State.CPU_PANIC, State.LOW_BATTERY, State.CHARGING, State.OFFLINE, State.REMINDER)
+            and not self.state_context.get('focus')
+        ):
+            for c in self.cubes:
+                spring(c, c.home_x, c.home_y + 3.0 + 1.5 * math.sin(self.random_sleep_phase), dt)
+        elif self.state == State.POMODORO:
+            self.advance_pomodoro(dt)
+        elif self.state == State.MUSIC:
+            apply_equalizer_dance(self.cubes, self.music_phase, intensity=music_level, dt=dt, beat=music_beat, dance_phase=self.music_dance_phase, bpm=music_bpm)
+        elif self.state == State.TYPING:
+            apply_ripple(self.cubes, self.music_phase, speed=self.state_context.get('typing_rate', 0.0), dt=dt)
+        elif self.state == State.IDLE:
+            apply_idle_face(self.cubes, self.idle_phase, 0, dt)
+        elif self.state == State.WALK and not self.is_paused:
             self.advance_walk(dt)
         else:
             # Idle spring settling to home coordinates
             for c in self.cubes:
                 spring(c, c.home_x, c.home_y, dt)
 
-        # Audio color remains the final visual layer over battery and other color states.
-        if self.audio_monitor.is_playing and not self.is_dragging and self.state != State.HIDDEN:
+        # Equalizer color applies only in MUSIC state (higher-priority states beat music).
+        if self.state == State.MUSIC and self.audio_monitor.is_playing and not self.is_dragging:
             set_equalizer_colors(self.cubes)
             self.color_ctl.current = None
         else:
