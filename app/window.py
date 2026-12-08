@@ -55,6 +55,7 @@ from app.animation import (
     apply_burst,
     ring_positions,
     ring_count,
+    sign_rows,
     SpeechBubble,
     apply_idle_face,
     set_equalizer_colors,
@@ -75,6 +76,7 @@ from app.timers import (
     deadline_status,
     time_palette,
     time_speed_factor,
+    greeting,
     is_late_night,
 )
 from app.persistence import load_settings, save as save_settings, PATH as SETTINGS_PATH
@@ -318,6 +320,9 @@ class PetWindow(QWidget):
 
         # Canvas offsets to ground the pet nicely above the taskbar and center horizontally
         self.apply_pet_layout()
+        apply_assemble(self.cubes, spread=float(self.width()))
+        for c in self.cubes:
+            c.delay = random.uniform(0.0, 0.9)
         screen = QApplication.primaryScreen()
         if screen:
             area = screen.availableGeometry()
@@ -876,7 +881,8 @@ class PetWindow(QWidget):
             self.startup_greeting_timer = max(0.0, self.startup_greeting_timer - dt)
             if self.startup_greeting_timer == 0 and not self.startup_greeting_shown:
                 self.startup_greeting_shown = True
-                self.say('Hi! Ready to hang out?')
+                now_dt = datetime.now()
+                self.say(f"{greeting(now_dt.hour)} {now_dt.strftime('%a %d %b')}")
 
         # Pomodoro focus/break completion check
         completed_mode = self.focus_timer.check_completed()
@@ -1223,6 +1229,8 @@ class PetWindow(QWidget):
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
+            for c in self.cubes:
+                c.delay = 0.0
             self.drag_origin = e.globalPosition().toPoint() - self.pos()
             self.drag_start_global = e.globalPosition().toPoint()
             self.last_mouse_pos = e.globalPosition().toPoint()
@@ -1674,8 +1682,9 @@ class PetWindow(QWidget):
                     d_color = QColor(d_color_hex)
                     d_color.setAlphaF(alpha)
                     d_cell = self.prop_cell
-                    dx_base, dy_base = self.prop_position(DEADLINE_SHAPE, 'right')
-                    for dy, drow in enumerate(DEADLINE_SHAPE):
+                    d_rows = sign_rows(d_days)
+                    dx_base, dy_base = self.prop_position(d_rows, 'above')
+                    for dy, drow in enumerate(d_rows):
                         for dx, dch in enumerate(drow):
                             if dch == '#':
                                 painter.fillRect(int(dx_base + dx * d_cell), int(dy_base + dy * d_cell), d_cell, d_cell, d_color)

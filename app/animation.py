@@ -511,6 +511,35 @@ def set_cubes_color(cubes: List, color: str):
         c.color = color
 
 
+DIGITS = {
+    '0': ['###', '# #', '# #', '# #', '###'],
+    '1': [' # ', '## ', ' # ', ' # ', '###'],
+    '2': ['###', '  #', '###', '#  ', '###'],
+    '3': ['###', '  #', '###', '  #', '###'],
+    '4': ['# #', '# #', '###', '  #', '  #'],
+    '5': ['###', '#  ', '###', '  #', '###'],
+    '6': ['###', '#  ', '###', '# #', '###'],
+    '7': ['###', '  #', '  #', '  #', '  #'],
+    '8': ['###', '# #', '###', '# #', '###'],
+    '9': ['###', '# #', '###', '  #', '###'],
+}
+
+
+def sign_rows(days_left):
+    """Deadline sign: a frame with the days-left number inside ('!' sign if overdue)."""
+    text = '!' if days_left <= 0 else str(min(days_left, 99))
+    glyphs = [DIGITS[ch] if ch in DIGITS else [' # ', ' # ', ' # ', '   ', ' # '] for ch in text]
+    inner = []
+    for r in range(5):
+        inner.append(' '.join(g[r].ljust(3)[:3] for g in glyphs))
+    width = len(inner[0]) + 4
+    rows = ['#' * width]
+    for line in inner:
+        rows.append('# ' + line + ' #')
+    rows.append('#' * width)
+    return rows
+
+
 def set_target_color(cubes, base_hex, stagger=None, cell=9, rows=8):
     """Choose a new color. Cubes fade to it; they never snap.
     stagger='bottom_up' fills like a battery; 'from_eyes' floods outward from the face."""

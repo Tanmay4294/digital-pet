@@ -75,6 +75,7 @@ def test_drag_and_landing_squash(qapp, tmp_path):
         cube.x = cube.home_x
         cube.y = cube.home_y
         cube.vx = cube.vy = 0.0
+        cube.delay = 0.0
     
     # Press
     press_event = QMouseEvent(
@@ -139,6 +140,7 @@ def test_drag_and_landing_squash(qapp, tmp_path):
         cube.x = cube.home_x
         cube.y = cube.home_y
         cube.vx = cube.vy = 0.0
+        cube.delay = 0.0
     window.landing_elapsed = 0.40
     window.update_physics(dt=0.016)
     top = min(window.cubes, key=lambda cube: cube.home_y)

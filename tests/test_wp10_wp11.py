@@ -33,7 +33,7 @@ def test_wp10_low_battery_drop_droop_bubble_and_rebuild(qapp, tmp_path):
 
     # Ears droop
     for c in w.cubes:
-        c.x, c.y, c.vx, c.vy = c.home_x, c.home_y, 0.0, 0.0
+        c.x, c.y, c.vx, c.vy, c.delay = c.home_x, c.home_y, 0.0, 0.0, 0.0
     for _ in range(10):
         w.advance_low_battery(0.04, critical=True)
     ear = next(c for c in w.cubes if c.home_y == 0)

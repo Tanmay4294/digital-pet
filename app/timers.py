@@ -173,3 +173,14 @@ def time_speed_factor(hour: int) -> float:
     if 18 <= hour < 22:
         return 0.9
     return 0.7
+
+
+def greeting(hour: int) -> str:
+    """Returns time-aware startup greeting."""
+    if 5 <= hour < 12:
+        return 'Good morning!'
+    if 12 <= hour < 17:
+        return 'Good afternoon!'
+    if 17 <= hour < 22:
+        return 'Good evening!'
+    return 'Working late?'
