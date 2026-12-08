@@ -38,6 +38,7 @@ from app.animation import (
     FallingStarParticle,
     LIGHTNING_SHAPE,
     QUESTION_SHAPE,
+    WIFI_SHAPE,
     PARCEL_SHAPE,
     USB_SHAPE,
     WATER_SHAPE,
@@ -51,6 +52,9 @@ from app.animation import (
     apply_equalizer_dance,
     apply_morph,
     apply_rain,
+    apply_burst,
+    ring_positions,
+    ring_count,
     SpeechBubble,
     apply_idle_face,
     set_equalizer_colors,
@@ -300,6 +304,10 @@ class PetWindow(QWidget):
         self.panic_timer = 0.0
         self.sweat_timer = 0.0
         self.offline_look_timer = 0.0
+        self.wifi_flicker = [True] * 5
+        self.wifi_flicker_timer = 0.0
+        self.wifi_rebuild_timer = 0.0
+        self.ring_phase = 0.0
         self._last_battery_say = -1e9
         self.full_since: Optional[float] = None
         self.late_reminder = ActiveReminders({'late': 1800.0})
@@ -768,11 +776,15 @@ class PetWindow(QWidget):
             spring(c, c.home_x, c.home_y, dt)
 
     def advance_offline(self, dt: float):
-        """Offline: stands still and looks left/right every 0.8s."""
+        """Offline: stands still, looks left/right every 0.8s, flickers Wi-Fi arcs (~3/s)."""
         self.offline_look_timer += dt
         if self.offline_look_timer >= 0.8:
             self.offline_look_timer = 0.0
             self.look_direction *= -1
+        self.wifi_flicker_timer += dt
+        if self.wifi_flicker_timer >= 0.33:
+            self.wifi_flicker_timer = 0.0
+            self.wifi_flicker = [random.random() < 0.65 for _ in range(5)]
         for c in self.cubes:
             spring(c, c.home_x, c.home_y, dt)
 
@@ -912,6 +924,9 @@ class PetWindow(QWidget):
 
         self.flash_phase += dt * 8.0
         self.offline_phase += dt * 3.5
+        self.ring_phase += dt * 1.5
+        if self.wifi_rebuild_timer > 0.0:
+            self.wifi_rebuild_timer = max(0.0, self.wifi_rebuild_timer - dt)
         music_level = self.audio_monitor.level
         music_beat = self.audio_monitor.beat
         music_bpm = self.audio_monitor.bpm
@@ -1191,9 +1206,20 @@ class PetWindow(QWidget):
             self.cubes = morph_to_shape(self.cubes, SHAPE, self.pet_size, extras)
             self.next_stagger = 'from_eyes'
 
-        # Restored from Offline: cyan rebuild animation
+        # Restored from Offline: rebuild Wi-Fi arcs, cyan burst + confetti + speech
         if old_state == State.OFFLINE and new_state not in (State.OFFLINE, State.HIDDEN):
+            self.wifi_rebuild_timer = 0.75
             apply_assemble(self.cubes, spread=28.0)
+            apply_burst(self.cubes, intensity=8.0)
+            for _ in range(16):
+                self.confetti_particles.append(
+                    ConfettiParticle(
+                        x=self.offset_x + 4.5 * self.pet_size,
+                        y=self.offset_y + 2.0 * self.pet_size,
+                        color=PALETTE['walk'],
+                    )
+                )
+            self.say('Back online!')
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
@@ -1533,17 +1559,34 @@ class PetWindow(QWidget):
                         py = int(self.lightning_particle.y + ly * l_cell)
                         painter.fillRect(px, py, l_cell, l_cell, l_color)
 
-        # Draw offline '?' prop above creature
+        # Draw offline '?' + flickering Wi-Fi symbol above creature, or rebuilding arcs on reconnect
         if self.state == State.OFFLINE:
             q_color = QColor(PALETTE['offline'])
-            q_cell = 3
+            q_cell = self.prop_cell
             bob_y = math.sin(self.offline_phase) * 3.0
-            qx_base = self.offset_x + 4.22 * self.pet_size
-            qy_base = self.offset_y - 2.89 * self.pet_size + bob_y
+            wx_base, wy_base = self.prop_position(WIFI_SHAPE, 'above')
+            for wy, wrow in enumerate(WIFI_SHAPE):
+                if wy < len(self.wifi_flicker) and not self.wifi_flicker[wy]:
+                    continue
+                for wx, wch in enumerate(wrow):
+                    if wch == '#':
+                        painter.fillRect(int(wx_base + wx * q_cell), int(wy_base + bob_y + wy * q_cell), q_cell, q_cell, q_color)
+            qx_base, qy_base = self.prop_position(QUESTION_SHAPE, 'right')
             for qy, qrow in enumerate(QUESTION_SHAPE):
                 for qx, qch in enumerate(qrow):
                     if qch == '#':
-                        painter.fillRect(int(qx_base + qx * q_cell), int(qy_base + qy * q_cell), q_cell, q_cell, q_color)
+                        painter.fillRect(int(qx_base + qx * q_cell), int(qy_base + bob_y + qy * q_cell), q_cell, q_cell, q_color)
+        elif self.wifi_rebuild_timer > 0.0:
+            w_color = QColor(PALETTE['walk'])
+            w_cell = self.prop_cell
+            wx_base, wy_base = self.prop_position(WIFI_SHAPE, 'above')
+            visible_rows = min(5, int((0.75 - self.wifi_rebuild_timer) / 0.15) + 1)
+            for wy, wrow in enumerate(WIFI_SHAPE):
+                if wy < 5 - visible_rows:
+                    continue
+                for wx, wch in enumerate(wrow):
+                    if wch == '#':
+                        painter.fillRect(int(wx_base + wx * w_cell), int(wy_base + wy * w_cell), w_cell, w_cell, w_color)
 
         # Draw shedding red cubes / purple dissolve particles
         for sp in self.shed_particles:
@@ -1594,31 +1637,14 @@ class PetWindow(QWidget):
                                 r_color
                             )
 
-        # Follow the rendered cube bounds so the timer stays centered while
-        # the pet dances, stretches, grows, or settles after being moved.
+        # WP14: 10 orbiting pet-sized cubes above the head (1 vanishes per 10%)
         if self.focus_timer.running or (0 < self.focus_timer.seconds_left() < self.focus_timer.total_duration):
-            ring_slots = 24
-            lit_slots = math.ceil(ring_slots * self.focus_timer.progress())
+            n = ring_count(self.focus_timer.progress(), 10)
             ring_color = QColor(PALETTE['focus'] if self.focus_timer.mode == 'focus' else PALETTE['focus_break_color'])
-            if self.cubes:
-                cube_size = self.pet_layout.cube
-                min_x = min(c.x for c in self.cubes)
-                max_x = max(c.x for c in self.cubes) + cube_size
-                min_y = min(c.y for c in self.cubes)
-                max_y = max(c.y for c in self.cubes) + cube_size
-                cx = self.offset_x + (min_x + max_x) / 2
-                cy = self.offset_y + (min_y + max_y) / 2
-                pet_extent = max(max_x - min_x, max_y - min_y)
-                radius = max(20.0, min(40.0, pet_extent / 2 + 10.0))
-            else:
-                cx = self.offset_x + 5.0 * self.pet_size
-                cy = self.offset_y + 3.0 * self.pet_size
-                radius = 32.0
-            for i in range(lit_slots):
-                angle = -math.pi / 2 + (2 * math.pi * i / ring_slots)
-                rx = int(cx + math.cos(angle) * radius)
-                ry = int(cy + math.sin(angle) * radius)
-                painter.fillRect(rx, ry, 4, 4, ring_color)
+            cx = self.offset_x + 4.5 * self.pet_size
+            cy = self.offset_y - 2 * self.pet_size
+            for rx, ry in ring_positions(n, self.ring_phase, cx, cy, 6 * self.pet_size, 1.6 * self.pet_size):
+                painter.fillRect(int(rx), int(ry), self.pet_layout.cube, self.pet_layout.cube, ring_color)
 
         # Draw late-night indigo moon & falling stars after midnight
         if is_late_night(datetime.now().hour) and self.state != State.SLEEP:

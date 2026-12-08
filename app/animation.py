@@ -103,6 +103,15 @@ QUESTION_SHAPE = [
     "  #  ",
 ]
 
+# Pixel Wi-Fi symbol for offline/reconnect (5 rows x 7 cols, 1 row per arc)
+WIFI_SHAPE = [
+    ".#####.",
+    "#.....#",
+    "..###..",
+    ".#...#.",
+    "...#...",
+]
+
 # Pixel parcel for download complete
 PARCEL_SHAPE = [
     "#####",
