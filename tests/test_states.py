@@ -155,3 +155,15 @@ def test_no_battery_hardware_defaults_to_walk():
     ctx['battery'] = None
     ctx['plugged'] = False
     assert resolve(ctx) == State.WALK
+
+
+def test_music_takes_priority_over_charging_but_keeps_critical_suppression():
+    ctx = default_state_context()
+    ctx.update({'plugged': True, 'music': True})
+    assert resolve(ctx) == State.MUSIC
+
+    ctx.update({'battery': 4, 'plugged': False})
+    assert resolve(ctx) == State.CRITICAL_BATTERY
+
+    ctx.update({'battery': 50, 'plugged': True, 'cpu': 95})
+    assert resolve(ctx) == State.CPU_PANIC
