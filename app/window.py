@@ -90,7 +90,7 @@ from app.integrations import (
     DEFAULT_GAME_ALLOWLIST,
     TypingMonitor,
     AudioMonitor,
-    eligible_foreground_window,
+    foreground_edge,
 )
 from app.personality import PetStats, level_for_xp
 
@@ -215,11 +215,12 @@ class PetWindow(QWidget):
         self.random_event_remaining = 0.0
         self.random_event_phase = 0.0
         self.random_sleep_phase = 0.0
-        self.foreground_rect: Optional[tuple] = None
+        self.edge = None
+        self.edge_limits = None
+        self.edge_walk_x = 0.0
         self.edge_anchor_enabled = bool(self.settings.get('edge_anchor_enabled', False))
         self.anchor_target: Optional[QPoint] = None
         self.anchor_climb = False
-        self.anchor_return_pos: Optional[QPoint] = None
         self.mood = self.stats.mood
         self.hunger = self.stats.hunger
         self.energy = self.stats.energy
@@ -515,16 +516,6 @@ class PetWindow(QWidget):
             if self.random_event_timer <= 0 and self.random_event is None and self._level_up_timer <= 0:
                 self.start_random_event()
 
-        if self.anchor_climb:
-            # Approximate peeking by fading the center as the pet reaches the title edge.
-            target = self.anchor_target
-            if target is not None and abs(self.y() - target.y()) <= 18:
-                self.setWindowOpacity(0.82)
-            else:
-                self.setWindowOpacity(1.0)
-        elif self.windowOpacity() != 1.0:
-            self.setWindowOpacity(1.0)
-
     def on_level_up(self):
         self._level_up_timer = 2.5
         self._grid_growth_level = self.stats.level
@@ -574,54 +565,75 @@ class PetWindow(QWidget):
     def update_edge_anchor_target(self):
         if self.is_dragging:
             return
-        rect = self.foreground_rect
-        if not self.edge_anchor_enabled or not rect or self.state_context.get('fullscreen'):
-            if self.anchor_target is not None:
-                self.anchor_target = None
-                self.anchor_climb = False
-                self.anchor_return_pos = self.taskbar_fallback_position()
-            elif (not self.edge_anchor_enabled or self.anchor_target is None) and self.anchor_return_pos is None:
-                self.anchor_return_pos = self.taskbar_fallback_position()
-            self.anchor_climb = False
+        if not self.edge_anchor_enabled or not self.edge or self.state_context.get('fullscreen'):
+            self.leave_edge()
             return
-        left, top, right, _bottom = rect
-        screen = QApplication.screenAt(QPoint((left + right) // 2, top)) or QApplication.primaryScreen()
+        if self.gravity is not None:
+            return
+        screen = next((s for s in QApplication.screens() if s.name() == self.edge.device), self.screen())
         if screen is None:
             return
+        origin = screen.geometry().topLeft()
+        scale = self.devicePixelRatioF() if screen == self.screen() else screen.devicePixelRatio()
+        left, top, right, _ = self.edge.rect
+        mx, my = self.edge.monitor[:2]
+        left = origin.x() + round((left - mx) / scale)
+        right = origin.x() + round((right - mx) / scale)
+        top = origin.y() + round((top - my) / scale)
         area = screen.availableGeometry()
-        # Sit over the upper center, leaving both titlebar corner controls clear.
-        target_x = max(area.left(), min((left + right - self.width()) // 2, area.right() - self.width() + 1))
-        target_y = max(area.top(), min(top - self.pet_layout.feet_bottom, ground_window_y(area.bottom() + 1, self.pet_layout)))
-        if self.anchor_target == QPoint(target_x, target_y):
+        lo = max(left, area.left()) - self.offset_x
+        hi = min(right, area.right() + 1) - self.offset_x - 9 * self.pet_size
+        y = top - self.pet_layout.feet_bottom
+        if lo > hi or y + self.offset_y < area.top() or top > area.bottom():
+            self.leave_edge()
             return
-        self.anchor_return_pos = None
-        self.anchor_target = QPoint(target_x, target_y)
-        self.anchor_climb = True
+        if self.anchor_target is not None and not self.anchor_climb:
+            if y != self.y() or not lo <= self.x() <= hi:
+                self.leave_edge()
+                return
+        new_edge = self.anchor_target is None
+        target_x = (lo + hi) // 2 if self.anchor_target is None else min(hi, max(lo, self.anchor_target.x()))
+        self.edge_limits = lo, hi
+        self.anchor_target = QPoint(target_x, y)
+        if new_edge or self.anchor_climb or self.y() != y or not lo <= self.x() <= hi:
+            self.anchor_climb = True
+
+    def leave_edge(self):
+        if self.anchor_target is not None:
+            self.gravity = Gravity(self.y(), self.ground_y())
+        self.anchor_target = None
+        self.anchor_climb = False
+        self.edge_limits = None
 
     def poll_edge_anchor(self):
-        """Track the active app's top edge, including frequent size and position changes."""
         if not self.edge_anchor_enabled or self.is_dragging:
             return
-        self.foreground_rect = eligible_foreground_window()
+        edge = foreground_edge()
+        if self.edge and edge and edge.hwnd != self.edge.hwnd:
+            self.leave_edge()
+        self.edge = edge
         self.update_edge_anchor_target()
 
-    def taskbar_fallback_position(self) -> QPoint:
-        screen = self.screen() or QApplication.primaryScreen()
-        if screen is None:
-            return self.pos()
-        area = screen.availableGeometry()
-        return QPoint(area.left() + 60, self.ground_y())
-
-    def advance_edge_anchor(self, dt: float) -> bool:
-        target = self.anchor_target or self.anchor_return_pos
+    def advance_edge_anchor(self, dt: float, speed_mult: float = 1.0) -> bool:
+        target = self.anchor_target
         if target is None:
             return False
+        if not self.anchor_climb:
+            if self.is_paused:
+                return False
+            lo, hi = self.edge_limits
+            x = self.edge_walk_x + self.direction * self.speed * speed_mult * dt
+            self.edge_walk_x = min(hi, max(lo, x))
+            if x <= lo or x >= hi:
+                self.direction = 1 if x <= lo else -1
+            self.move(round(self.edge_walk_x), target.y())
+            return True
         dx, dy = target.x() - self.x(), target.y() - self.y()
         distance = math.hypot(dx, dy)
         anchor_speed = 520.0
         if distance <= max(2.0, anchor_speed * dt):
             self.move(target)
-            # Retain the destination so anchored mode holds position instead of walking away.
+            self.edge_walk_x = target.x()
             self.anchor_climb = False
             return True
         step = min(distance, anchor_speed * dt)
@@ -706,10 +718,8 @@ class PetWindow(QWidget):
         """Moves window horizontally along taskbar; returns False if walking is suppressed."""
         if self.gravity is not None:
             return False
-        if self.edge_anchor_enabled:
-            if self.anchor_target is not None or self.anchor_return_pos is not None:
-                self.advance_edge_anchor(dt)
-            return False
+        if self.edge_anchor_enabled and self.anchor_target is not None:
+            return self.advance_edge_anchor(dt, speed_mult)
         if self.is_paused:
             return False
 
@@ -1094,7 +1104,7 @@ class PetWindow(QWidget):
                     else:
                         target_y = c.home_y
                 spring(c, c.home_x, target_y, dt, k=100.0, damping=15.0)
-        elif self.edge_anchor_enabled and self.state != State.HIDDEN:
+        elif self.edge_anchor_enabled and self.anchor_target is not None and self.state != State.HIDDEN:
             self.advance_walk(dt)
         elif self.state == State.DND:
             # Gray compact DND posture
@@ -1298,8 +1308,7 @@ class PetWindow(QWidget):
                 self.drag_velocity_x = 0.0
                 self.drag_velocity_y = 0.0
                 if self.edge_anchor_enabled:
-                    self.foreground_rect = eligible_foreground_window()
-                    self.update_edge_anchor_target()
+                    self.poll_edge_anchor()
                 color = PALETTE['sleep'] if self.state == State.SLEEP else PALETTE['walk']
                 set_cubes_color(self.cubes, color)
                 if not (self.edge_anchor_enabled and self.anchor_target is not None):
@@ -1537,11 +1546,9 @@ class PetWindow(QWidget):
             self.audio_monitor.set_enabled(updated['music_monitoring'])
             self.edge_anchor_enabled = bool(updated['edge_anchor_enabled'])
             if not self.edge_anchor_enabled:
-                self.anchor_target = None
-                self.anchor_return_pos = self.taskbar_fallback_position()
+                self.leave_edge()
             else:
-                self.foreground_rect = eligible_foreground_window()
-                self.update_edge_anchor_target()
+                self.poll_edge_anchor()
             if updated['autostart'] != self.autostart:
                 self.autostart = updated['autostart']
                 try:

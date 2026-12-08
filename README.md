@@ -43,7 +43,7 @@ Typing monitoring is optional. When enabled, the app keeps only recent monotonic
 ## Known limitations
 
 - Music animation follows live loudness from the default output device; pycaw session presence provides a visible fallback if loopback cannot open.
-- Window edge anchoring is an approximation using a separate always-on-top window; it cannot truly mask the pet behind another window.
+- Feature 26 is **sit only**. The pet can walk along a restored foreground window and falls to the taskbar when it loses that edge. Peeking is omitted.
 - Windows battery, multi-monitor, DPI, sleep/resume, USB, download, and autostart behavior require manual Windows QA.
 - The project has no verified clean-machine run or published executable release yet.
 

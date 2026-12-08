@@ -1,3 +1,6 @@
+import ctypes
+from ctypes import wintypes
+from dataclasses import dataclass
 import sys
 import threading
 import time
@@ -155,8 +158,16 @@ def is_fullscreen_active(pet_hwnd: Optional[int] = None) -> bool:
         return False
 
 
-def eligible_foreground_window() -> Optional[Tuple[int, int, int, int]]:
-    """Return an eligible foreground window rectangle without reading its title."""
+@dataclass(frozen=True)
+class WindowEdge:
+    hwnd: int
+    rect: tuple
+    monitor: tuple
+    device: str
+
+
+def foreground_edge() -> Optional[WindowEdge]:
+    """Read the visible frame and native monitor geometry without window titles."""
     if sys.platform != 'win32' or win32gui is None or win32api is None:
         return None
     try:
@@ -173,14 +184,26 @@ def eligible_foreground_window() -> Optional[Tuple[int, int, int, int]]:
         if right - left < 120 or bottom - top < 100:
             return None
         monitor = win32api.MonitorFromWindow(hwnd, win32con.MONITOR_DEFAULTTONEAREST)
-        work = win32api.GetMonitorInfo(monitor)['Work']
+        info = win32api.GetMonitorInfo(monitor)
+        work = info['Work']
         # Avoid windows touching the taskbar/work-area boundaries, where a top anchor
         # could place the pet off-screen or over shell UI.
         if right <= work[0] or left >= work[2] or bottom <= work[1] or top >= work[3]:
             return None
-        return left, top, right, bottom
+        frame = wintypes.RECT()
+        # Extended frame bounds exclude invisible resize borders on Windows.
+        if ctypes.windll.dwmapi.DwmGetWindowAttribute(
+            wintypes.HWND(hwnd), 9, ctypes.byref(frame), ctypes.sizeof(frame)
+        ) == 0:
+            left, top, right, bottom = frame.left, frame.top, frame.right, frame.bottom
+        return WindowEdge(hwnd, (left, top, right, bottom), info.get('Monitor', work), info.get('Device', ''))
     except Exception:
         return None
+
+
+def eligible_foreground_window() -> Optional[Tuple[int, int, int, int]]:
+    edge = foreground_edge()
+    return edge.rect if edge else None
 
 
 # --- Task 5.3: Privacy-safe Typing Cadence Monitor ---

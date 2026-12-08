@@ -150,28 +150,43 @@ def test_drag_and_landing_squash(qapp, tmp_path):
     window.close()
 
 
-def test_edge_anchor_tracks_resized_window_and_holds_position(qapp, monkeypatch, tmp_path):
+@pytest.mark.parametrize('loss', ['closed', 'moved', 'replaced'])
+def test_scaled_edge_walk_and_drop(qapp, monkeypatch, tmp_path, loss):
+    from app.integrations import WindowEdge
+
     window = PetWindow(settings_path=tmp_path / 'settings.json')
     window.edge_anchor_enabled = True
     window.is_paused = True
-    monkeypatch.setattr('app.window.eligible_foreground_window', lambda: (300, 250, 700, 500))
-
+    screen = window.screen()
+    edge = WindowEdge(1, (150, 450, 900, 750), (0, 0, 1200, 900), screen.name())
+    monkeypatch.setattr('app.window.foreground_edge', lambda: edge)
+    monkeypatch.setattr(window, 'devicePixelRatioF', lambda: 1.5)
     window.poll_edge_anchor()
-    first_target = window.anchor_target
-    assert first_target is not None
-    window.move(first_target)
-    window.advance_edge_anchor(0.016)
-    assert window.anchor_target == first_target
-
-    monkeypatch.setattr('app.window.eligible_foreground_window', lambda: (500, 350, 750, 550))
+    assert window.anchor_target.y() + window.pet_layout.feet_bottom == screen.geometry().top() + 300
+    window.advance_edge_anchor(10)
+    start = window.pos()
+    window.advance_edge_anchor(1)
+    assert window.pos() == start
+    window.is_paused = False
+    window.direction = 1
+    window.advance_edge_anchor(20)
+    assert window.x() == window.edge_limits[1]
     window.poll_edge_anchor()
-    assert window.anchor_target != first_target
-    resized_target = window.anchor_target
-    window.move(resized_target)
-    window.advance_walk(0.016)
-    assert window.pos() == resized_target
-    assert window.anchor_target == resized_target
+    window.advance_edge_anchor(20)
+    assert window.x() == window.edge_limits[0]
+    if loss == 'closed':
+        edge = None
+    elif loss == 'moved':
+        edge = WindowEdge(1, (150, 500, 900, 800), edge.monitor, edge.device)
+    else:
+        edge = WindowEdge(2, edge.rect, edge.monitor, edge.device)
+    window.poll_edge_anchor()
+    assert window.anchor_target is None
+    assert window.gravity.ground == window.ground_y()
+    window.poll_edge_anchor()
+    assert window.anchor_target is None
     window.close()
+
 
 def test_heart_particle_lifecycle():
     h = HeartParticle(100, 100)
