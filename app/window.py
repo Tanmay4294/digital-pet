@@ -10,6 +10,7 @@ from PySide6.QtGui import QPainter, QColor, QFontMetrics
 
 from app.colors import kind_colors
 from app.layout import pet_layout, ground_window_y, Gravity, prop_origin
+from app.behavior import WalkPlanner
 from app.cubes import Cube, make_cubes, LEVEL_EXTRAS
 from app.animation import (
     PALETTE,
@@ -20,6 +21,7 @@ from app.animation import (
     apply_assemble,
     apply_dissolve,
     apply_wave,
+    apply_walk_wave,
     set_cubes_color,
     ColorController,
     ease_colors,
@@ -278,6 +280,7 @@ class PetWindow(QWidget):
         # Smooth color & alpha transitions (WP5)
         self.color_ctl = ColorController()
         self.next_stagger = None
+        self.planner = WalkPlanner()
 
         # Time delta management
         self.last_tick_time = time.monotonic()
@@ -675,11 +678,9 @@ class PetWindow(QWidget):
         else:
             self.move(next_x, self.y())
 
-        # Phase-offset wave for walking animation
+        # Caterpillar hop wave across columns (reverses with direction)
         self.walk_phase += dt * (9.0 if not self.is_ram_burden else 5.0)
-        for index, c in enumerate(self.cubes):
-            target_y = c.home_y + 3.0 * math.sin(self.walk_phase - index * 0.25)
-            spring(c, c.home_x, target_y, dt)
+        apply_walk_wave(self.cubes, self.walk_phase, self.direction, self.pet_size, dt=dt)
 
     def advance_sleep(self, dt: float):
         """White loaf posture with gentle breathing and floating Z cubes."""
@@ -1010,7 +1011,7 @@ class PetWindow(QWidget):
         if not self.is_dragging or self.state_context.get('fullscreen'):
             current_idle = idle_seconds()
             self.state_context['idle_seconds'] = current_idle
-            self.state_context['walking'] = not self.is_paused
+            self.state_context['walking'] = (not self.is_paused) and self.planner.update()
             new_state = resolve(self.state_context)
             if new_state != self.state:
                 self.transition_state(self.state, new_state)
