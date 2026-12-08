@@ -283,6 +283,12 @@ class PetWindow(QWidget):
         self.offset_y = 85
 
         # Render & physics loop (~60 FPS)
+        self.fullscreen_poll = QTimer(self)
+        self.fullscreen_poll.timeout.connect(self.poll_fullscreen)
+        self.fullscreen_poll.start(180)
+        self.fullscreen_hide = QTimer(self)
+        self.fullscreen_hide.setSingleShot(True)
+        self.fullscreen_hide.timeout.connect(self.hide)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.timer.start(16)
@@ -375,7 +381,6 @@ class PetWindow(QWidget):
         # Foreground app context & fullscreen detection
         proc = active_process_name()
         self.active_app_prop = map_app_prop(proc, self.game_allowlist)
-        self.state_context['fullscreen'] = is_fullscreen_active()
 
     def _sync_stats(self):
         self.mood, self.hunger = self.stats.mood, self.stats.hunger
@@ -480,6 +485,8 @@ class PetWindow(QWidget):
             self.state_context['random_standing_sleep'] = True
 
     def say(self, text: str, lifetime: float = 4.0):
+        if self.state_context.get('fullscreen'):
+            return
         self.speech_bubble = SpeechBubble(text, lifetime=lifetime)
 
     def rebuild_growth_grid(self):
@@ -718,6 +725,14 @@ class PetWindow(QWidget):
         self.z_particles = [z for z in self.z_particles if z.update(dt)]
 
     def update_physics(self, dt: float):
+        if self.state == State.HIDDEN:
+            for cube in self.cubes:
+                cube.x += cube.vx * dt
+                cube.y += cube.vy * dt
+                cube.alpha = max(cube.target_alpha, cube.alpha - dt / 0.7)
+            while len(self.event_queue):
+                self.event_queue.pop()
+            return
         self.update_personality(dt)
         self.idle_phase += dt * 2.4
         self.blink_timer -= dt
@@ -1000,6 +1015,9 @@ class PetWindow(QWidget):
         if self.audio_monitor.is_playing and not self.is_dragging and self.state != State.HIDDEN:
             set_equalizer_colors(self.cubes)
 
+    def poll_fullscreen(self):
+        self.state_context['fullscreen'] = is_fullscreen_active(int(self.winId()))
+
     def tick(self):
         now = time.monotonic()
         dt = min(max(now - self.last_tick_time, 0.001), 0.04)
@@ -1008,7 +1026,7 @@ class PetWindow(QWidget):
         # Update idle monitor and evaluate central state machine
         self.state_context['music'] = self.audio_monitor.is_playing
         self.state_context['music_level'] = self.audio_monitor.level
-        if not self.is_dragging:
+        if not self.is_dragging or self.state_context.get('fullscreen'):
             current_idle = idle_seconds()
             self.state_context['idle_seconds'] = current_idle
             self.state_context['walking'] = not self.is_paused
@@ -1024,8 +1042,17 @@ class PetWindow(QWidget):
         """Handles transitions between states."""
         # Fullscreen hide / show handling
         if new_state == State.HIDDEN:
-            self.hide()
+            self.speech_bubble = None
+            self.state_context['reminder'] = None
+            apply_dissolve(self.cubes, intensity=1.0)
+            for cube in self.cubes:
+                cube.vy = -abs(cube.vy) - 12
+                cube.target_alpha = 0.0
+            self.fullscreen_hide.start(700)
         elif old_state == State.HIDDEN:
+            self.fullscreen_hide.stop()
+            for cube in self.cubes:
+                cube.alpha = cube.target_alpha = 1.0
             self.show()
             apply_assemble(self.cubes, spread=28.0)
 
@@ -1042,7 +1069,7 @@ class PetWindow(QWidget):
             set_cubes_color(self.cubes, PALETTE['walk'])
 
         # Restored from Offline: cyan rebuild animation
-        if old_state == State.OFFLINE and new_state != State.OFFLINE:
+        if old_state == State.OFFLINE and new_state not in (State.OFFLINE, State.HIDDEN):
             set_cubes_color(self.cubes, PALETTE['walk'])
             apply_assemble(self.cubes, spread=28.0)
 
@@ -1332,6 +1359,14 @@ class PetWindow(QWidget):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
+
+        if self.state == State.HIDDEN:
+            size = max(1, self.pet_size - 1)
+            for cube in self.cubes:
+                color = QColor(cube.color)
+                color.setAlphaF(cube.alpha)
+                painter.fillRect(int(cube.x) + self.offset_x, int(cube.y) + self.offset_y, size, size, color)
+            return
 
         # Draw floating sleep Z particles if asleep
         if self.state == State.SLEEP:

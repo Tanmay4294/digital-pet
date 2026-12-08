@@ -130,12 +130,25 @@ def foreground_covers_monitor(
         return False
 
 
-def is_fullscreen_active() -> bool:
+def is_fullscreen_active(pet_hwnd: Optional[int] = None) -> bool:
     """
     Inspects the monitor containing the current foreground window and returns True
     only if the foreground window is a true fullscreen window covering that monitor.
     """
     if sys.platform != 'win32' or win32gui is None or win32api is None:
+        return False
+
+    try:
+        hwnd = win32gui.GetForegroundWindow()
+        if not hwnd:
+            return False
+        hmon = win32api.MonitorFromWindow(hwnd, win32con.MONITOR_DEFAULTTONEAREST)
+        if pet_hwnd and win32api.MonitorFromWindow(pet_hwnd, win32con.MONITOR_DEFAULTTONEAREST) != hmon:
+            return False
+        info = win32api.GetMonitorInfo(hmon)
+        monitor_rect = info['Monitor']
+        return foreground_covers_monitor(monitor_rect, hwnd=hwnd)
+    except Exception:
         return False
 
 
@@ -165,16 +178,6 @@ def eligible_foreground_window() -> Optional[Tuple[int, int, int, int]]:
         return left, top, right, bottom
     except Exception:
         return None
-    try:
-        hwnd = win32gui.GetForegroundWindow()
-        if not hwnd:
-            return False
-        hmon = win32api.MonitorFromWindow(hwnd, win32con.MONITOR_DEFAULTTONEAREST)
-        info = win32api.GetMonitorInfo(hmon)
-        monitor_rect = info['Monitor']
-        return foreground_covers_monitor(monitor_rect, hwnd=hwnd)
-    except Exception:
-        return False
 
 
 # --- Task 5.3: Privacy-safe Typing Cadence Monitor ---

@@ -11,6 +11,8 @@ class Cube:
     vx: float = 0.0
     vy: float = 0.0
     color: str = PALETTE['walk']
+    alpha: float = 1.0
+    target_alpha: float = 1.0
 
 SHAPE = [
     '  ##   ##  ',

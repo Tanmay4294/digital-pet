@@ -73,6 +73,13 @@ def test_fullscreen_hide_and_restore_reassemble(qapp, tmp_path):
 
     # Transition to HIDDEN
     w.transition_state(State.WALK, State.HIDDEN)
+    assert w.isVisible()
+    w.state = State.HIDDEN
+    w.timer.stop()
+    w.update_physics(0.35)
+    assert all(0 < c.alpha < 1 for c in w.cubes)
+    from PySide6.QtTest import QTest
+    QTest.qWait(800)
     assert not w.isVisible()
 
     # Restore from HIDDEN -> visible + reassemble
@@ -81,3 +88,21 @@ def test_fullscreen_hide_and_restore_reassemble(qapp, tmp_path):
     assert any(c.x != c.home_x or c.y != c.home_y for c in w.cubes)
 
     w.close()
+
+def test_fullscreen_monitor_filter():
+    from app.integrations import is_fullscreen_active
+    with patch('app.integrations.win32gui') as gui, patch('app.integrations.win32api') as api:
+        gui.GetForegroundWindow.return_value = 1
+        gui.IsIconic.return_value = False
+        gui.IsWindowVisible.return_value = True
+        gui.GetWindowLong.return_value = 0
+        api.MonitorFromWindow.side_effect = lambda hwnd, flags: int(hwnd == 3)
+        api.GetMonitorInfo.return_value = {'Monitor': (0, 0, 800, 600)}
+        gui.GetWindowRect.return_value = (0, 0, 800, 600)
+        assert is_fullscreen_active(2)
+        assert not is_fullscreen_active(3)
+        gui.GetClassName.return_value = 'Progman'
+        assert not is_fullscreen_active(2)
+        gui.GetClassName.return_value = 'Editor'
+        gui.GetWindowRect.return_value = (20, 40, 300, 300)
+        assert not is_fullscreen_active(2)

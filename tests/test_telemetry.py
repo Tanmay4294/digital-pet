@@ -98,6 +98,8 @@ def test_music_rainbow_overrides_other_colors_and_resets_on_stop(qapp, tmp_path)
     class AudioProbe:
         is_playing = True
         level = 0.65
+        beat = 0.0
+        bpm = 0.0
         enabled = True
 
         def stop(self):
