@@ -167,3 +167,6 @@ def test_music_takes_priority_over_charging_but_keeps_critical_suppression():
 
     ctx.update({'battery': 50, 'plugged': True, 'cpu': 95})
     assert resolve(ctx) == State.CPU_PANIC
+
+    ctx.update({'cpu': 0, 'typing_rate': 8, 'music': False})
+    assert resolve(ctx) == State.TYPING

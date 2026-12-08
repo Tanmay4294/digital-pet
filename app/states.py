@@ -39,8 +39,8 @@ def default_state_context() -> Dict[str, Any]:
 
 
 def resolve(s: Dict[str, Any]) -> State:
-    """Fullscreen > DND > critical battery > CPU panic > low battery > music > charging >
-    offline > reminder > sleep > pomodoro > music > typing > walk / idle."""
+    """Fullscreen > DND > critical battery > CPU panic > low battery >
+    offline > reminder > sleep > pomodoro > music > typing > charging > walk / idle."""
     if s.get('fullscreen'):
         return State.HIDDEN
     if s.get('dnd'):
@@ -54,7 +54,7 @@ def resolve(s: Dict[str, Any]) -> State:
         return State.CPU_PANIC
     if on_battery and battery < 20:
         return State.LOW_BATTERY
-    if plugged and not s.get('music'):
+    if plugged and not s.get('music') and s.get('typing_rate', 0.0) <= 3:
         return State.CHARGING
     if not s.get('online', True):
         return State.OFFLINE
