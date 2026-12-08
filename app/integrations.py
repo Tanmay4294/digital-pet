@@ -87,7 +87,10 @@ def map_app_prop(process_name: str, game_allowlist: Optional[Set[str]] = None) -
     name = (process_name or '').strip().lower()
     if not name:
         return None
-    if name in ('code.exe', 'cursor.exe', 'devenv.exe'):
+    if name in (
+        'code.exe', 'cursor.exe', 'devenv.exe',
+        'windowsterminal.exe', 'pycharm64.exe', 'idea64.exe', 'rider64.exe',
+    ):
         return 'laptop'
     if name in BROWSER_PROCESSES:
         return 'globe'

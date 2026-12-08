@@ -80,6 +80,7 @@ from app.timers import (
     is_late_night,
 )
 from app.persistence import load_settings, save as save_settings, PATH as SETTINGS_PATH
+from app.tray import make_cube_icon
 from app.integrations import (
     active_process_name,
     map_app_prop,
@@ -97,6 +98,11 @@ REMINDER_TEXT = {
     'break': 'Take a break and stretch!',
     'water': 'Time to drink water',
     'eyes': 'Look away for 20 seconds',
+}
+APP_COLORS = {
+    'laptop': PALETTE['app_laptop'],
+    'globe': PALETTE['app_globe'],
+    'headphones': PALETTE['app_headphones'],
 }
 
 # Mini 5x5 pixel heart shape for click reaction
@@ -302,6 +308,7 @@ class PetWindow(QWidget):
         # Smooth color & alpha transitions (WP5)
         self.color_ctl = ColorController()
         self.next_stagger = None
+        self._tray_color: Optional[str] = None
         self.planner = WalkPlanner()
         self.panic_timer = 0.0
         self.sweat_timer = 0.0
@@ -738,6 +745,10 @@ class PetWindow(QWidget):
             for c in self.cubes:
                 if c.home_y < 2 * self.pet_size:
                     c.y += 1.0
+        if self.active_app_prop == 'headphones':
+            bounce = 3.0 * math.sin(self.offline_phase * 2.0)
+            for c in self.cubes:
+                c.y += bounce
 
     def advance_panic(self, dt: float):
         """CPU panic: 2x speed, jitter shake, scatter every 1.5s at >=99%, blue sweat drops."""
@@ -1001,12 +1012,17 @@ class PetWindow(QWidget):
                 wanted = PALETTE['bored']
             elif self.focus_timer.running:
                 wanted = PALETTE['focus'] if self.focus_timer.mode == 'focus' else PALETTE['focus_break_color']
+            elif self.active_app_prop in APP_COLORS:
+                wanted = APP_COLORS[self.active_app_prop]
             else:
                 wanted = time_palette(now_hour)
 
         if wanted is not None:
             self.color_ctl.update(self.cubes, wanted, self.next_stagger, self.pet_size)
             self.next_stagger = None
+            if wanted != self._tray_color and getattr(self, 'tray', None) is not None:
+                self._tray_color = wanted
+                self.tray.setIcon(make_cube_icon(wanted))
 
         # State-dependent physics update
         if self.is_dragging:
@@ -1701,7 +1717,17 @@ class PetWindow(QWidget):
                     if rch == '#':
                         painter.fillRect(int(rx_base + rx * ram_cell), int(ry_base + ry * ram_cell), ram_cell, ram_cell, ram_color)
 
-        # Draw active foreground app prop (laptop, globe, headphones)
+        # Draw DND cube moon beside the gray pet
+        if self.state == State.DND:
+            m_color = QColor(PALETTE['night'])
+            m_cell = self.prop_cell
+            mx_base, my_base = self.prop_position(MOON_SHAPE, 'right')
+            for my, mrow in enumerate(MOON_SHAPE):
+                for mx, mch in enumerate(mrow):
+                    if mch == '#':
+                        painter.fillRect(int(mx_base + mx * m_cell), int(my_base + my * m_cell), m_cell, m_cell, m_color)
+
+        # Draw active foreground app prop (laptop + typing hands, orbiting globe, headphones)
         if self.active_app_prop and self.state not in (State.HIDDEN, State.DND, State.SLEEP, State.OFFLINE, State.REMINDER):
             prop_map = {
                 'laptop': (LAPTOP_SHAPE, PALETTE['app_laptop']),
@@ -1713,10 +1739,19 @@ class PetWindow(QWidget):
                 a_color = QColor(a_hex)
                 a_cell = self.prop_cell
                 ax_base, ay_base = self.prop_position(a_shape, 'left')
+                if self.active_app_prop == 'globe':
+                    ax_base += math.cos(self.ring_phase) * self.pet_size * 0.6
+                    ay_base += math.sin(self.ring_phase) * self.pet_size * 0.35
                 for ay, arow in enumerate(a_shape):
                     for ax, ach in enumerate(arow):
                         if ach == '#':
                             painter.fillRect(int(ax_base + ax * a_cell), int(ay_base + ay * a_cell), a_cell, a_cell, a_color)
+                if self.active_app_prop == 'laptop':
+                    hand_y = ay_base + len(a_shape) * a_cell + 1
+                    off_l = int(2 * abs(math.sin(self.offline_phase * 3.0)))
+                    off_r = int(2 * abs(math.cos(self.offline_phase * 3.0)))
+                    painter.fillRect(int(ax_base + a_cell), int(hand_y - off_l), a_cell, a_cell, a_color)
+                    painter.fillRect(int(ax_base + 4 * a_cell), int(hand_y - off_r), a_cell, a_cell, a_color)
 
         # Draw each particle cube
         cube_size = self.pet_layout.cube

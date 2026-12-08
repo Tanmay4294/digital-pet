@@ -65,6 +65,18 @@ def is_autostart_enabled(run_key: str = RUN_KEY, value_name: str = AUTOSTART_VAL
         return False
 
 
+def make_cube_icon(color_hex: str) -> QIcon:
+    pix = QPixmap(32, 32)
+    pix.fill(Qt.transparent)
+    p = QPainter(pix)
+    color = QColor(color_hex)
+    for row in range(3):
+        for col in range(3):
+            p.fillRect(2 + col * 10, 2 + row * 10, 8, 8, color)
+    p.end()
+    return QIcon(pix)
+
+
 def get_tray_icon() -> QIcon:
     """Returns application icon, loading assets/icon.png or generating dynamic fallback."""
     bundle_root = getattr(sys, '_MEIPASS', os.path.dirname(os.path.dirname(__file__)))
