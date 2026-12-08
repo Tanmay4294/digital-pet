@@ -1154,8 +1154,8 @@ class PetWindow(QWidget):
                 spring(c, c.home_x, c.home_y, dt)
 
         self.set_belly_alpha()
-        # Equalizer color applies only in MUSIC state (higher-priority states beat music).
-        if self.state == State.MUSIC and self.audio_monitor.is_playing and not self.is_dragging:
+        # Charging keeps its motion and lightning overlay while music colors the body.
+        if self.state in (State.MUSIC, State.CHARGING) and self.audio_monitor.is_playing and not self.is_dragging:
             set_equalizer_colors(self.cubes)
             self.color_ctl.current = None
         else:
