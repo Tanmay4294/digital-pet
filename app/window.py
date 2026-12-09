@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Optional, List
 from PySide6.QtWidgets import QApplication, QMenu
 from PySide6.QtCore import Qt, QPoint, QTimer
-from app.colors import lerp_hex
+from app.colors import lerp_hex, normalize_override_color
 from app.layout import pet_layout, ground_window_y, Gravity, prop_origin
 from app.behavior import WalkPlanner, ActiveReminders
 from app.cubes import (
@@ -128,6 +128,10 @@ class PetWindow(BatteryBehavior, ReminderBehavior, PetCanvas):
         self.settings_path = settings_path
         self._custom_cubes = cubes is not None
         self.settings = load_settings(self.settings_path)
+        self.override_color_enabled = bool(self.settings.get('override_color_enabled', False))
+        self.override_color = normalize_override_color(self.settings.get('override_color'))
+        self._saved_override_color_enabled = self.override_color_enabled
+        self._saved_override_color = self.override_color
         self.pet_size = max(2, min(14, int(self.settings.get('pet_size', 9))))
 
         # Optional privacy-safe typing cadence and approximate audio session monitoring.
@@ -924,9 +928,6 @@ class PetWindow(BatteryBehavior, ReminderBehavior, PetCanvas):
         if wanted is not None:
             self.color_ctl.update(self.cubes, wanted, self.next_stagger, self.pet_size)
             self.next_stagger = None
-            if wanted != self._tray_color and getattr(self, 'tray', None) is not None:
-                self._tray_color = wanted
-                self.tray.setIcon(make_cube_icon(wanted))
 
         # State-dependent physics update
         if self.is_dragging:
@@ -1044,6 +1045,13 @@ class PetWindow(BatteryBehavior, ReminderBehavior, PetCanvas):
         else:
             ease_colors(self.cubes, dt)
         ease_alpha(self.cubes, dt)
+        body_cube = next((cube for cube in self.cubes if cube.kind == 'body'), None)
+        tray_color = (
+            self.override_color if self.override_color_enabled
+            else PALETTE['drag'] if self.is_dragging
+            else body_cube.color if body_cube else PALETTE['walk']
+        )
+        self._update_tray_color(tray_color)
 
     def poll_fullscreen(self):
         self.state_context['fullscreen'] = is_fullscreen_active(int(self.winId()))
@@ -1360,6 +1368,24 @@ class PetWindow(BatteryBehavior, ReminderBehavior, PetCanvas):
             self.planner.resume_walking()
         self.state_context['walking'] = not self.is_paused
 
+    def set_color_override(self, enabled, color=None):
+        self.override_color_enabled = bool(enabled)
+        if color is not None:
+            self.override_color = normalize_override_color(color)
+        dynamic = self.color_ctl.current or self.power_color or PALETTE['walk']
+        self._update_tray_color(self.override_color if self.override_color_enabled else dynamic)
+        self.update()
+
+    def commit_color_override(self, enabled, color):
+        self.set_color_override(enabled, color)
+        self._saved_override_color_enabled = self.override_color_enabled
+        self._saved_override_color = self.override_color
+
+    def _update_tray_color(self, color):
+        if color != self._tray_color and getattr(self, 'tray', None) is not None:
+            self._tray_color = color
+            self.tray.setIcon(make_cube_icon(color))
+
     def save_current_settings(self):
         """Persists current preferences and stats atomically to AppData."""
         if hasattr(self, 'stats'):
@@ -1384,6 +1410,8 @@ class PetWindow(BatteryBehavior, ReminderBehavior, PetCanvas):
             'music_monitoring': bool(self.audio_monitor.enabled),
             'coding_elapsed_seconds': self.coding_elapsed_seconds,
             'edge_anchor_enabled': self.edge_anchor_enabled,
+            'override_color_enabled': self._saved_override_color_enabled,
+            'override_color': self._saved_override_color,
         }
         save_settings(data, path=self.settings_path)
 
@@ -1404,10 +1432,13 @@ class PetWindow(BatteryBehavior, ReminderBehavior, PetCanvas):
             'typing_monitoring': bool(self.typing_monitor.enabled),
             'music_monitoring': bool(self.audio_monitor.enabled),
             'edge_anchor_enabled': self.edge_anchor_enabled,
+            'override_color_enabled': self.override_color_enabled,
+            'override_color': self.override_color,
         }
         dlg = SettingsDialog(self, snapshot)
         if dlg.exec():
             updated = dlg.collect_settings()
+            self.commit_color_override(updated['override_color_enabled'], updated['override_color'])
             self.set_pet_size(updated['pet_size'])
             self.set_pet_speed(updated['speed'])
             self.focus_timer_minutes = max(1, min(180, int(updated['focus_timer_minutes'])))
@@ -1438,6 +1469,7 @@ class PetWindow(BatteryBehavior, ReminderBehavior, PetCanvas):
             self.set_pet_speed(snapshot['speed'])
             self.set_dnd(snapshot['dnd'])
             self.set_keep_still(snapshot['keep_still'])
+            self.set_color_override(snapshot['override_color_enabled'], snapshot['override_color'])
             self.typing_monitor.set_enabled(snapshot['typing_monitoring'])
             self.audio_monitor.set_enabled(snapshot['music_monitoring'])
             self.edge_anchor_enabled = bool(snapshot['edge_anchor_enabled'])

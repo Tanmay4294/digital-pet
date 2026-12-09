@@ -9,6 +9,8 @@ ROOT.mkdir(parents=True, exist_ok=True)
 PATH = ROOT / 'settings.json'
 
 DEFAULT_SETTINGS: Dict[str, Any] = {
+    'override_color_enabled': False,
+    'override_color': '#20d6c7',
     'pet_size': 9,
     'keep_still': False,
     'speed': 48.0,

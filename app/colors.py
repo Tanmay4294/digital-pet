@@ -1,5 +1,20 @@
 # app/colors.py
 """Hex color helpers and per-kind color derivation. Pure Python."""
+import re
+
+DEFAULT_OVERRIDE_COLOR = '#20d6c7'
+
+
+def normalize_override_color(value):
+    if isinstance(value, str):
+        value = value.strip()
+        if re.fullmatch(r'#[0-9a-fA-F]{6}', value):
+            return value.lower()
+    return DEFAULT_OVERRIDE_COLOR
+
+
+def resolve_display_color(original_color, enabled, selected_color):
+    return normalize_override_color(selected_color) if enabled else original_color
 
 
 def hex_to_rgb(value):

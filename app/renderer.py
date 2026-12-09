@@ -3,6 +3,7 @@ from datetime import datetime
 from PySide6.QtWidgets import QWidget
 from PySide6.QtGui import QPainter, QColor, QFontMetrics
 from app.colors import kind_colors
+from app.colors import resolve_display_color
 from app.animation import (
     PALETTE,
     Z_SHAPE,
@@ -35,6 +36,13 @@ HEART_SHAPE = [
 
 
 class PetCanvas(QWidget):
+    def display_color(self, original_color):
+        return resolve_display_color(
+            original_color,
+            getattr(self, 'override_color_enabled', False),
+            getattr(self, 'override_color', '#20d6c7'),
+        )
+
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
@@ -42,7 +50,7 @@ class PetCanvas(QWidget):
         if self.state == State.HIDDEN:
             size = max(1, self.pet_size - 1)
             for cube in self.cubes:
-                color = QColor(cube.color)
+                color = QColor(self.display_color(cube.color))
                 color.setAlphaF(cube.alpha)
                 painter.fillRect(int(cube.x) + self.offset_x, int(cube.y) + self.offset_y, size, size, color)
             return
@@ -258,10 +266,8 @@ class PetCanvas(QWidget):
         for c in self.cubes:
             if c.alpha <= 0.02:
                 continue
-            if self.is_dragging:
-                color = QColor(PALETTE['drag'])
-            else:
-                color = QColor(c.color)
+            original_color = PALETTE['drag'] if self.is_dragging else c.color
+            color = QColor(self.display_color(original_color))
             color.setAlphaF(max(0.0, min(1.0, c.alpha)))
 
             if c.kind in ('eye', 'lid'):

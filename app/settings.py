@@ -2,6 +2,7 @@ from datetime import datetime
 from typing import Any, Dict, Optional
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -14,7 +15,9 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QSlider,
     QVBoxLayout,
+    QColorDialog,
 )
+from app.colors import normalize_override_color
 
 
 class SettingsDialog(QDialog):
@@ -28,6 +31,7 @@ class SettingsDialog(QDialog):
         self.settings = dict(settings)
         self.settings['reminders'] = dict(settings.get('reminders', {}))
         self.settings['deadlines'] = list(settings.get('deadlines', []))
+        self.selected_color = normalize_override_color(self.settings.get('override_color'))
 
         self.setWindowTitle("Digital Cube Pet — Settings")
         self.setMinimumWidth(340)
@@ -116,6 +120,16 @@ class SettingsDialog(QDialog):
         self.chk_edge_anchor.setChecked(bool(self.settings.get('edge_anchor_enabled', False)))
         layout.addWidget(self.chk_edge_anchor)
 
+        self.chk_override_color = QCheckBox("Override Color")
+        self.chk_override_color.setChecked(bool(self.settings.get('override_color_enabled', False)))
+        layout.addWidget(self.chk_override_color)
+        self.color_button = QPushButton()
+        self.color_button.clicked.connect(self._choose_color)
+        layout.addWidget(self.color_button)
+        self.chk_override_color.toggled.connect(self._on_override_toggled)
+        self._refresh_color_button()
+        self.color_button.setVisible(self.chk_override_color.isChecked())
+
         # Reminders options
         rem_row = QHBoxLayout()
         rem_opts = self.settings.get('reminders', {})
@@ -179,6 +193,40 @@ class SettingsDialog(QDialog):
         if self.window:
             self.window.set_keep_still(checked)
 
+    def _refresh_color_button(self):
+        self.color_button.setText(f"Choose Color: {self.selected_color.upper()}")
+        text = '#111111' if QColor(self.selected_color).lightness() > 150 else '#ffffff'
+        self.color_button.setStyleSheet(
+            f"background-color: {self.selected_color}; color: {text}; "
+            "border: 2px solid #888; padding: 8px; border-radius: 5px;"
+        )
+
+    def _choose_color(self):
+        previous = self.selected_color
+        picker = QColorDialog(QColor(previous), self)
+        picker.setWindowTitle("Choose Pet Color")
+        picker.setOption(QColorDialog.ColorDialogOption.DontUseNativeDialog, True)
+
+        def preview(color):
+            if color.isValid():
+                self.selected_color = color.name().lower()
+                self._refresh_color_button()
+                self._apply_color_preview()
+
+        picker.currentColorChanged.connect(preview)
+        if picker.exec() == QColorDialog.DialogCode.Accepted:
+            preview(picker.selectedColor())
+        else:
+            preview(QColor(previous))
+
+    def _on_override_toggled(self, enabled):
+        self.color_button.setVisible(enabled)
+        self._apply_color_preview()
+
+    def _apply_color_preview(self):
+        if self.window:
+            self.window.set_color_override(self.chk_override_color.isChecked(), self.selected_color)
+
     def _add_deadline(self):
         text = self.deadline_input.text().strip()
         if not text:
@@ -207,6 +255,8 @@ class SettingsDialog(QDialog):
             'typing_monitoring': bool(self.chk_typing.isChecked()),
             'music_monitoring': bool(self.chk_music.isChecked()),
             'edge_anchor_enabled': bool(self.chk_edge_anchor.isChecked()),
+            'override_color_enabled': bool(self.chk_override_color.isChecked()),
+            'override_color': self.selected_color,
             'deadlines': deadlines,
             'reminders': {
                 'break': bool(self.chk_break.isChecked()),
