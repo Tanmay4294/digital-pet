@@ -58,6 +58,5 @@ class BatteryBehavior:
             spring(c, c.home_x, c.home_y + droop, dt)
 
     def advance_charging(self, dt: float):
-        """Charging: stands still while green fills bottom-up."""
-        for c in self.cubes:
-            spring(c, c.home_x, c.home_y, dt)
+        """Keep the normal walking gait while preserving charging visuals."""
+        self.advance_walk(dt)

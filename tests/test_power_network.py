@@ -52,6 +52,18 @@ def test_power_state_animates_once_not_every_tick(qapp):
 
     window.close()
 
+
+def test_pet_keeps_walking_gait_while_charging(qapp, tmp_path):
+    window = PetWindow(settings_path=tmp_path / 'settings.json')
+    window.is_paused = False
+    window.state = State.CHARGING
+    start_x = window.x()
+    start_phase = window.walk_phase
+    window.advance_charging(0.1)
+    assert window.x() != start_x
+    assert window.walk_phase > start_phase
+    window.close()
+
 def test_network_debouncer():
     deb = NetworkDebouncer(offline_count=2, online_count=2)
     assert deb.online is True
